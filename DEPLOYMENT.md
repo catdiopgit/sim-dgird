@@ -263,6 +263,33 @@ nouveau ZIP (comme à l'étape 3) plutôt que `git pull` :
 1. Sur le poste de développement, à la racine du dépôt (à jour) :
    `git archive --format=zip -o sim-dgird-deploy.zip HEAD`, puis transférer
    le ZIP sur le VPS (RDP).
+
+### Déploiement automatisé (recommandé)
+
+Le script `deploy\deploy-vps.ps1` enchaîne toutes les étapes manuelles
+ci-dessous : arrêt du service, sauvegarde du `.env`, renommage en
+`D:\sim-dgird-old`, extraction, restauration du `.env`, du `web.config`
+(non versionné) et des logs, `npm install`, builds, migrations TypeORM en
+attente, redémarrage du service et contrôle que l'API répond sur le port
+3001. En cas d'échec, il remet automatiquement l'ancienne version en place.
+
+Une seule fois : copier `deploy\deploy-vps.ps1` (pris dans le ZIP) vers
+`D:\deploy-sim-dgird.ps1`. Puis, à chaque mise à jour, déposer le ZIP
+`sim-dgird-deploy*.zip` dans `D:\` et lancer, dans un PowerShell
+**administrateur** :
+
+```powershell
+powershell -ExecutionPolicy Bypass -File D:\deploy-sim-dgird.ps1
+```
+
+Le script prend le ZIP le plus récent à côté de lui (ou celui passé avec
+`-ZipPath`), demande confirmation (`-Force` pour s'en passer), journalise
+tout dans `D:\sim-dgird-deploy-logs\` et range le ZIP déployé dans
+`D:\sim-dgird-deploy-archives\`. L'ancienne version reste dans
+`D:\sim-dgird-old` jusqu'au déploiement suivant.
+
+### Déploiement manuel
+
 2. Sur le VPS :
 
 ```powershell

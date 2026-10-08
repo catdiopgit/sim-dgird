@@ -14,10 +14,10 @@
   sont pas annulées).
 
   Installation (une seule fois) : copier ce script à la racine du disque,
-  par exemple D:\deploy-sim-dgird.ps1. Ensuite, à chaque mise à jour :
+  par exemple C:\deploy-sim-dgird.ps1. Ensuite, à chaque mise à jour :
   déposer le ZIP à côté du script puis, dans un PowerShell administrateur :
 
-    powershell -ExecutionPolicy Bypass -File D:\deploy-sim-dgird.ps1
+    powershell -ExecutionPolicy Bypass -File C:\deploy-sim-dgird.ps1
 
 .PARAMETER ZipPath
   ZIP à déployer. Par défaut : le plus récent sim-dgird-deploy*.zip situé
@@ -29,7 +29,7 @@
 [CmdletBinding()]
 param(
   [string]$ZipPath,
-  [string]$AppDir = 'D:\sim-dgird',
+  [string]$AppDir = 'C:\sim-dgird',
   [string]$ServiceName = 'SimDgirdApi',
   [int]$ApiPort = 3001,
   [switch]$Force

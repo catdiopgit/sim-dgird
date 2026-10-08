@@ -63,10 +63,10 @@ github.com étant bloqué depuis ce VPS, le code est transféré par ZIP :
    `.git`/`node_modules`/`dist`/`.env` — rien de tout ça n'est versionné).
 2. Transférer `sim-dgird-deploy.zip` sur le VPS via RDP (presse-papiers
    partagé, ou un lecteur réseau/dossier partagé mappé dans la session RDP).
-3. Sur le VPS, extraire l'archive dans `D:\sim-dgird` puis :
+3. Sur le VPS, extraire l'archive dans `C:\sim-dgird` puis :
 
 ```powershell
-cd D:\sim-dgird
+cd C:\sim-dgird
 npm install
 ```
 
@@ -98,7 +98,7 @@ Points importants :
 - `VITE_API_URL` doit pointer vers l'IP publique du VPS (le frontend
   buildé l'utilisera pour appeler l'API depuis le navigateur de
   l'utilisateur, pas depuis le serveur lui-même).
-- `STORAGE_ROOT` doit être **hors** de `D:\sim-dgird\` (le dossier du
+- `STORAGE_ROOT` doit être **hors** de `C:\sim-dgird\` (le dossier du
   dépôt) — sinon un futur `git pull`/redéploiement risquerait d'écraser ou
   de perturber les fichiers déjà stockés. Créer ce dossier :
   `mkdir D:\sim-dgird-storage`.
@@ -172,10 +172,10 @@ C:\nssm\nssm.exe install SimDgirdApi
 
 Une fenêtre s'ouvre :
 - **Path** : `C:\Program Files\nodejs\node.exe`
-- **Startup directory** : `D:\sim-dgird`
+- **Startup directory** : `C:\sim-dgird`
 - **Arguments** : `dist-server\main.js`
 - Onglet **I/O** : rediriger stdout/stderr vers des fichiers de log, par
-  exemple `D:\sim-dgird\logs\api.out.log` et `...\api.err.log` (créer le
+  exemple `C:\sim-dgird\logs\api.out.log` et `...\api.err.log` (créer le
   dossier `logs` d'abord).
 
 Puis :
@@ -199,10 +199,10 @@ En cas de souci, consulter les fichiers de log configurés ci-dessus.
 
 1. Gestionnaire IIS → **Sites** → **Add Website** :
    - Nom : `sim-dgird`
-   - Chemin physique : `D:\sim-dgird\dist`
+   - Chemin physique : `C:\sim-dgird\dist`
    - Liaison : port 80, IP du VPS (ou "Toutes les non attribuées")
 
-2. Dans `D:\sim-dgird\dist`, créer un fichier `web.config` (à côté de
+2. Dans `C:\sim-dgird\dist`, créer un fichier `web.config` (à côté de
    `index.html`) avec le reverse proxy `/api` + le fallback SPA pour React
    Router :
 
@@ -268,25 +268,25 @@ nouveau ZIP (comme à l'étape 3) plutôt que `git pull` :
 
 Le script `deploy\deploy-vps.ps1` enchaîne toutes les étapes manuelles
 ci-dessous : arrêt du service, sauvegarde du `.env`, renommage en
-`D:\sim-dgird-old`, extraction, restauration du `.env`, du `web.config`
+`C:\sim-dgird-old`, extraction, restauration du `.env`, du `web.config`
 (non versionné) et des logs, `npm install`, builds, migrations TypeORM en
 attente, redémarrage du service et contrôle que l'API répond sur le port
 3001. En cas d'échec, il remet automatiquement l'ancienne version en place.
 
 Une seule fois : copier `deploy\deploy-vps.ps1` (pris dans le ZIP) vers
-`D:\deploy-sim-dgird.ps1`. Puis, à chaque mise à jour, déposer le ZIP
-`sim-dgird-deploy*.zip` dans `D:\` et lancer, dans un PowerShell
+`C:\deploy-sim-dgird.ps1`. Puis, à chaque mise à jour, déposer le ZIP
+`sim-dgird-deploy*.zip` dans `C:\` et lancer, dans un PowerShell
 **administrateur** :
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File D:\deploy-sim-dgird.ps1
+powershell -ExecutionPolicy Bypass -File C:\deploy-sim-dgird.ps1
 ```
 
 Le script prend le ZIP le plus récent à côté de lui (ou celui passé avec
 `-ZipPath`), demande confirmation (`-Force` pour s'en passer), journalise
-tout dans `D:\sim-dgird-deploy-logs\` et range le ZIP déployé dans
-`D:\sim-dgird-deploy-archives\`. L'ancienne version reste dans
-`D:\sim-dgird-old` jusqu'au déploiement suivant.
+tout dans `C:\sim-dgird-deploy-logs\` et range le ZIP déployé dans
+`C:\sim-dgird-deploy-archives\`. L'ancienne version reste dans
+`C:\sim-dgird-old` jusqu'au déploiement suivant.
 
 ### Déploiement manuel
 
@@ -296,13 +296,13 @@ tout dans `D:\sim-dgird-deploy-logs\` et range le ZIP déployé dans
 net stop SimDgirdApi
 
 # Sauvegarde de sécurité, .env n'est jamais dans le ZIP (non versionné)
-Copy-Item D:\sim-dgird\.env D:\sim-dgird.env.backup
-Rename-Item D:\sim-dgird D:\sim-dgird-old
+Copy-Item C:\sim-dgird\.env C:\sim-dgird.env.backup
+Rename-Item C:\sim-dgird C:\sim-dgird-old
 
-# Extraire le nouveau ZIP dans D:\sim-dgird (clic droit → Extraire tout,
+# Extraire le nouveau ZIP dans C:\sim-dgird (clic droit → Extraire tout,
 # ou Expand-Archive), puis :
-Copy-Item D:\sim-dgird.env.backup D:\sim-dgird\.env
-cd D:\sim-dgird
+Copy-Item C:\sim-dgird.env.backup C:\sim-dgird\.env
+cd C:\sim-dgird
 npm install
 npm run build
 npm run server:build
@@ -316,8 +316,8 @@ net start SimDgirdApi
 ```
 
 Vérifier que l'application répond correctement (voir étape 8), puis
-supprimer `D:\sim-dgird-old` et `D:\sim-dgird.env.backup`. En cas de
-problème, il suffit de renommer `D:\sim-dgird-old` en `D:\sim-dgird` et de
+supprimer `C:\sim-dgird-old` et `C:\sim-dgird.env.backup`. En cas de
+problème, il suffit de renommer `C:\sim-dgird-old` en `C:\sim-dgird` et de
 relancer le service pour revenir en arrière (garder aussi les migrations
 TypeORM en tête : un retour arrière du code après une migration déjà
 appliquée peut nécessiter `npm run migration:revert`).

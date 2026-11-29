@@ -9,26 +9,31 @@ import { DocumentVersion } from './entities/document-version.entity';
 import { GedVersement } from './entities/ged-versement.entity';
 import { GedAccesService } from './ged-acces.service';
 import { GedVersementsService } from './ged-versements.service';
+import { GedConservationService } from './ged-conservation.service';
 
 export interface AjouterDocumentData {
   titre: string;
   description?: string | null;
   categorieId?: string | null;
   confidentialiteValeurId?: string | null;
-  dureeConservationMois?: number | null;
+  // Point de départ de la DUA (tableau de gestion) ; aujourd'hui si absent.
+  dateDocument?: string | null;
 }
 
 export interface ModifierDocumentData {
   titre?: string;
   description?: string | null;
   confidentialiteValeurId?: string | null;
-  dureeConservationMois?: number | null;
+  dateDocument?: string;
 }
 
 export interface ClasserDocumentData {
   titre?: string;
   dossierId?: string | null;
   motsCles?: string[];
+  dateDocument?: string;
+  // Catégorie du tableau de gestion ; par défaut celle de la rubrique.
+  categorieConservationId?: string | null;
 }
 
 // Portage de app.can_view_document (0057, dernier corps, aware confidentialité) et
@@ -46,6 +51,7 @@ export class GedDocumentsService {
     private readonly marchesAcces: MarchesAccesService,
     private readonly acces: GedAccesService,
     private readonly versementsService: GedVersementsService,
+    private readonly conservation: GedConservationService,
   ) {}
 
   // v8.6 : un document est archivé quand son versement a atteint l'étape
@@ -287,7 +293,7 @@ export class GedDocumentsService {
         description: data.description ?? null,
         categorieId: data.categorieId ?? null,
         confidentialiteValeurId: data.confidentialiteValeurId ?? null,
-        dureeConservationMois: data.dureeConservationMois ?? null,
+        ...(data.dateDocument ? { dateDocument: data.dateDocument } : {}),
         createdBy: user.id,
       }),
     );
@@ -296,7 +302,19 @@ export class GedDocumentsService {
   async modifierDocument(id: string, data: ModifierDocumentData, user: AuthenticatedUser): Promise<Document> {
     const document = await this.findOne(id, user);
     await this.assertModifiable(document, user);
-    await this.documents.update(id, data as Parameters<typeof this.documents.update>[1]);
+    const patch: Partial<
+      Pick<Document, 'titre' | 'description' | 'confidentialiteValeurId' | 'dateDocument' | 'alertePreavisLe' | 'alerteEchueLe'>
+    > = {
+      ...(data.titre !== undefined ? { titre: data.titre } : {}),
+      ...(data.description !== undefined ? { description: data.description } : {}),
+      ...(data.confidentialiteValeurId !== undefined ? { confidentialiteValeurId: data.confidentialiteValeurId } : {}),
+    };
+    // Changer la date du document déplace l'échéance de DUA : les alertes déjà
+    // envoyées pour l'ancienne échéance ne valent plus.
+    if (data.dateDocument && data.dateDocument !== document.dateDocument) {
+      Object.assign(patch, { dateDocument: data.dateDocument, alertePreavisLe: null, alerteEchueLe: null });
+    }
+    if (Object.keys(patch).length > 0) await this.documents.update(id, patch);
     return this.findOne(id, user);
   }
 
@@ -332,10 +350,22 @@ export class GedDocumentsService {
       if (!rows[0].actif) throw new BadRequestException('Ce dossier du plan de classement est désactivé');
     }
 
+    // Tableau de gestion : catégorie choisie ou par défaut de la rubrique.
+    const dateDocument = data.dateDocument ?? document.dateDocument;
+    const conservation = await this.conservation.resoudrePourDocument(
+      { ...document, dateDocument },
+      dossierId,
+      data.categorieConservationId,
+    );
+    const dateChangee = dateDocument !== document.dateDocument;
+
     await this.documents.update(id, {
       titre: data.titre ?? document.titre,
       dossierId,
       motsCles: data.motsCles ?? document.motsCles,
+      dateDocument,
+      ...(dateChangee ? { alertePreavisLe: null, alerteEchueLe: null } : {}),
+      ...conservation,
     });
     return this.findOne(id, user);
   }

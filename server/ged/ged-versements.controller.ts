@@ -29,6 +29,7 @@ class ModifierVersementDto implements ModifierVersementData {
 class ClasserVersementDto {
   @IsString() codeArchivage: string;
   @IsUUID() dossierParentId: string;
+  @IsOptional() @IsUUID() categorieConservationId?: string | null;
 }
 
 @Controller('ged/versements')

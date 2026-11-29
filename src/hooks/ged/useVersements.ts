@@ -120,13 +120,16 @@ export function useDoublonsVersement(versementId: string | undefined, actif = tr
 export function useClasserVersement(versementId: string | undefined) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (payload: { codeArchivage: string; dossierParentId: string }) => classerVersement(versementId!, payload),
+    mutationFn: (payload: { codeArchivage: string; dossierParentId: string; categorieConservationId?: string | null }) =>
+      classerVersement(versementId!, payload),
     onSuccess: () => {
       message.success('Versement classé : ses documents sont rangés dans son dossier.');
       void queryClient.invalidateQueries({ queryKey: ['ged-versement', versementId] });
       void queryClient.invalidateQueries({ queryKey: ['ged-documents-versement', versementId] });
       void queryClient.invalidateQueries({ queryKey: ['ged-dossiers'] });
       void queryClient.invalidateQueries({ queryKey: ['ged-workflow-transitions', versementId] });
+      void queryClient.invalidateQueries({ queryKey: ['ged-echeancier'] });
+      void queryClient.invalidateQueries({ queryKey: ['ged-echeancier-indicateurs'] });
     },
     onError: (error: Error) => message.error(error.message),
   });

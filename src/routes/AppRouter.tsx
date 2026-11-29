@@ -41,6 +41,7 @@ const VersementsAutoPage = charger(() => import('../modules/ged/VersementsAutoPa
 const PlanClassementPage = charger(() => import('../modules/ged/PlanClassementPage'), 'PlanClassementPage');
 const VersementDetailPage = charger(() => import('../modules/ged/VersementDetailPage'), 'VersementDetailPage');
 const DocumentDetailPage = charger(() => import('../modules/ged/DocumentDetailPage'), 'DocumentDetailPage');
+const EcheancierPage = charger(() => import('../modules/ged/conservation/EcheancierPage'), 'EcheancierPage');
 
 const ProjetsPage = charger(() => import('../modules/projets/ProjetsPage'), 'ProjetsPage');
 const ProjetStatistiquesPage = charger(() => import('../modules/projets/ProjetStatistiquesPage'), 'ProjetStatistiquesPage');
@@ -92,6 +93,7 @@ export const router = createBrowserRouter([
               { path: 'archivage', element: ecran(VersementsAutoPage) },
               { path: 'versements-automatiques', element: ecran(VersementsAutoPage) },
               { path: 'plan-classement', element: ecran(PlanClassementPage) },
+              { path: 'echeancier', element: ecran(EcheancierPage) },
               { path: 'versements/:id', element: ecran(VersementDetailPage) },
               { path: 'documents/:id', element: ecran(DocumentDetailPage) },
             ],

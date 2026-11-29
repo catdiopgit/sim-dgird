@@ -176,7 +176,7 @@ export function VersementDetailPage() {
         <div className="order-2 min-w-0 space-y-5 xl:order-1">
           {/* v8.6.4 : à l'étape de classement, le classement passe en tête. */}
           {peutClasser && (
-            <ClassementPanel organisationId={organisationId} versement={versement} nbDocuments={nbDocuments} />
+            <ClassementPanel organisationId={organisationId} versement={versement} nbDocuments={nbDocuments} documents={documents ?? []} />
           )}
           <Card>
             <CardHeader>

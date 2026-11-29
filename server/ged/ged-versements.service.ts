@@ -10,6 +10,7 @@ import { Document } from './entities/document.entity';
 import { GedVersement } from './entities/ged-versement.entity';
 import { versementVersContexte } from './ged-versement-contexte.util';
 import { GedAccesService } from './ged-acces.service';
+import { GedConservationService } from './ged-conservation.service';
 import { GedNotificationsService } from './ged-notifications.service';
 import { getStorageRoot } from '../config/storage.config';
 import * as fs from 'node:fs/promises';
@@ -36,6 +37,9 @@ export interface ModifierVersementData {
 export interface ClasserVersementData {
   codeArchivage: string;
   dossierParentId: string;
+  // Tableau de gestion : catégorie appliquée à tous les documents du versement
+  // (par défaut, celle de l'emplacement choisi).
+  categorieConservationId?: string | null;
 }
 
 // v8.6.4 : dates extrêmes = date du plus ancien et du plus récent document
@@ -62,6 +66,7 @@ export class GedVersementsService {
     private readonly workflowEngineService: WorkflowEngineService,
     private readonly acces: GedAccesService,
     private readonly gedNotifications: GedNotificationsService,
+    private readonly conservation: GedConservationService,
   ) {}
 
   // v8.6 : le déposant, l'archiviste, le responsable de l'entité (ou d'une
@@ -357,6 +362,7 @@ export class GedVersementsService {
         )[0].id;
       }
       await m.query('update documents set dossier_id = $2 where versement_id = $1 and supprime_le is null', [id, dossierId]);
+      await this.conservation.appliquerAuVersement(m, id, dossierId as string, user.organisationId, data.categorieConservationId);
       await m.query(
         `update ged_versements set code_archivage = $2, dossier_versement_id = $3, dossier_cible_id = $4,
                 classe_le = now(), updated_at = now() where id = $1`,

@@ -89,7 +89,7 @@ export async function listDoublonsVersement(versementId: string): Promise<Record
 // range tous ses documents.
 export async function classerVersement(
   versementId: string,
-  payload: { codeArchivage: string; dossierParentId: string },
+  payload: { codeArchivage: string; dossierParentId: string; categorieConservationId?: string | null },
 ): Promise<GedVersement> {
   const data = await api.post<unknown>(`/ged/versements/${versementId}/classer`, payload);
   return toSnakeCase<GedVersement>(data);

@@ -25,7 +25,7 @@ export interface AjouterDocumentVersementPayload {
   p_titre: string;
   p_description?: string | null;
   p_confidentialite_valeur_id?: string | null;
-  p_duree_conservation_mois?: number | null;
+  p_date_document?: string | null;
 }
 
 // Portage de fn_ajouter_document_versement + fn_verser_version_document en un
@@ -40,9 +40,7 @@ export async function ajouterDocumentAvecFichier(
   formData.append('titre', payload.p_titre);
   if (payload.p_description) formData.append('description', payload.p_description);
   if (payload.p_confidentialite_valeur_id) formData.append('confidentialiteValeurId', payload.p_confidentialite_valeur_id);
-  if (payload.p_duree_conservation_mois != null) {
-    formData.append('dureeConservationMois', String(payload.p_duree_conservation_mois));
-  }
+  if (payload.p_date_document) formData.append('dateDocument', payload.p_date_document);
   const data = await api.upload<unknown>(`/ged/versements/${payload.p_versement_id}/documents`, formData);
   return toSnakeCase<Document>(data);
 }
@@ -87,7 +85,7 @@ export interface ModifierDocumentPayload {
   titre?: string;
   description?: string | null;
   confidentialite_valeur_id?: string | null;
-  duree_conservation_mois?: number | null;
+  date_document?: string;
 }
 
 export async function modifierDocument(id: string, payload: ModifierDocumentPayload): Promise<Document> {
@@ -100,6 +98,9 @@ export interface ClasserDocumentPayload {
   p_titre?: string | null;
   p_dossier_id?: string | null;
   p_mots_cles?: string[] | null;
+  p_date_document?: string | null;
+  // Catégorie du tableau de gestion ; null/absent = catégorie par défaut de la rubrique.
+  p_categorie_conservation_id?: string | null;
 }
 
 // Classement définitif par l'archiviste (étape "Classement documentaire") :
@@ -111,6 +112,8 @@ export async function classerDocument(payload: ClasserDocumentPayload): Promise<
     titre: payload.p_titre ?? undefined,
     dossierId: payload.p_dossier_id ?? undefined,
     motsCles: payload.p_mots_cles ?? undefined,
+    dateDocument: payload.p_date_document ?? undefined,
+    categorieConservationId: payload.p_categorie_conservation_id ?? undefined,
   });
   return toSnakeCase<Document>(data);
 }

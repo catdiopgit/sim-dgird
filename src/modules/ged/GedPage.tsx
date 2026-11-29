@@ -1,4 +1,4 @@
-import { ChevronLeft, ChevronRight, FolderOpen, FolderTree, Inbox, Plus, Search, Workflow } from 'lucide-react';
+import { CalendarClock, ChevronLeft, ChevronRight, FolderOpen, FolderTree, Inbox, Plus, Search, Workflow } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { Button } from '../../components/ui/button';
@@ -6,6 +6,7 @@ import { EtatVide, PageHeader } from '../../components/ui/page-header';
 import { Skeleton } from '../../components/ui/skeleton';
 import { TabBar } from '../../components/ui/tab-bar';
 import { useBannetteGed } from '../../hooks/ged/useBannetteGed';
+import { useIndicateursEcheancier } from '../../hooks/ged/useConservation';
 import { useMesBrouillons, useVersements } from '../../hooks/ged/useVersements';
 import { useProfile } from '../../hooks/useProfile';
 import { champBase } from '../../lib/styles';
@@ -65,6 +66,8 @@ export function GedPage() {
   const peutCreer = can('ged', 'creer', profile?.entite_id ?? null);
   // v8.6 : l'archiviste (ou un administrateur) gère le plan de classement.
   const peutGererPlan = canEtendu('ged', 'archiver') || canEtendu('administration', 'modifier');
+  const peutArchiver = can('ged', 'archiver');
+  const { data: indicateursEcheancier } = useIndicateursEcheancier(peutArchiver);
 
   if (!organisationId) {
     return (
@@ -96,6 +99,17 @@ export function GedPage() {
               <FolderOpen className="text-muted-foreground" />
               Archives
             </Button>
+            {peutArchiver && (
+              <Button variant="outline" onClick={() => navigate('/ged/echeancier')}>
+                <CalendarClock className="text-muted-foreground" />
+                Échéancier
+                {indicateursEcheancier && indicateursEcheancier.echus > 0 && (
+                  <span className="rounded-full bg-crit/12 px-1.5 py-px text-[11px] tabular-nums text-crit-text" title="DUA échues à traiter">
+                    {indicateursEcheancier.echus}
+                  </span>
+                )}
+              </Button>
+            )}
             {peutGererPlan && (
               <Button variant="outline" onClick={() => navigate('/ged/versements-automatiques')}>
                 <Workflow className="text-muted-foreground" />

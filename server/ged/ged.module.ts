@@ -14,6 +14,11 @@ import { DocumentDroit } from './entities/document-droit.entity';
 import { DossierDroit } from './entities/dossier-droit.entity';
 import { GedVersement } from './entities/ged-versement.entity';
 import { GedConsultation } from './entities/ged-consultation.entity';
+import { GedCategorieConservation } from './entities/ged-categorie-conservation.entity';
+import { GedDossierCategorieConservation } from './entities/ged-dossier-categorie-conservation.entity';
+import { GedConservationService } from './ged-conservation.service';
+import { GedEcheancierService } from './ged-echeancier.service';
+import { GedConservationController } from './ged-conservation.controller';
 import { GedDossiersService } from './ged-dossiers.service';
 import { GedDossiersController } from './ged-dossiers.controller';
 import { GedDocumentsService } from './ged-documents.service';
@@ -42,6 +47,8 @@ import { GedVersementsAutoController } from './ged-versements-auto.controller';
       DossierDroit,
       GedVersement,
       GedConsultation,
+      GedCategorieConservation,
+      GedDossierCategorieConservation,
     ]),
     PermissionsModule,
     WorkflowModule,
@@ -61,6 +68,8 @@ import { GedVersementsAutoController } from './ged-versements-auto.controller';
     GedConsultationsService,
     GedStorageService,
     GedVersementsAutoService,
+    GedConservationService,
+    GedEcheancierService,
   ],
   controllers: [
     GedVersementsAutoController,
@@ -71,6 +80,7 @@ import { GedVersementsAutoController } from './ged-versements-auto.controller';
     GedWorkflowController,
     GedRechercheController,
     GedStorageController,
+    GedConservationController,
   ],
   exports: [GedDocumentsService, GedVersementsService, GedStorageService],
 })

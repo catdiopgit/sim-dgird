@@ -1,4 +1,5 @@
 import { zodResolver } from '@hookform/resolvers/zod';
+import dayjs from 'dayjs';
 import { Loader2, ScanLine } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useForm } from 'react-hook-form';
@@ -19,6 +20,7 @@ const schema = z.object({
   titre: z.string().min(1, 'Requis'),
   description: z.string().optional(),
   confidentialiteValeurId: z.string().optional(),
+  dateDocument: z.string().min(1, 'Requise'),
 });
 type FormValues = z.infer<typeof schema>;
 
@@ -32,7 +34,7 @@ interface Props {
   scanAuDemarrage?: boolean;
 }
 
-const VIDE: FormValues = { titre: '', description: '', confidentialiteValeurId: '' };
+const vide = (): FormValues => ({ titre: '', description: '', confidentialiteValeurId: '', dateDocument: dayjs().format('YYYY-MM-DD') });
 
 // Ajoute un document au versement en brouillon (GED V2) : le classement
 // (dossier du plan de classement, mots-clés, renommage) reste une action
@@ -55,12 +57,12 @@ export function DocumentAjouterModal({ open, organisationId, versementId, onClos
     formState: { errors },
   } = useForm<FormValues>({
     resolver: zodResolver(schema),
-    defaultValues: VIDE,
+    defaultValues: vide(),
   });
 
   useEffect(() => {
     if (open) {
-      reset(VIDE);
+      reset(vide());
       setFichier(null);
       setTentative(false);
     }
@@ -114,6 +116,7 @@ export function DocumentAjouterModal({ open, organisationId, versementId, onClos
           p_titre: values.titre,
           p_description: values.description || null,
           p_confidentialite_valeur_id: values.confidentialiteValeurId || null,
+          p_date_document: values.dateDocument,
         },
         fichier,
       },
@@ -148,6 +151,15 @@ export function DocumentAjouterModal({ open, organisationId, versementId, onClos
       </Champ>
       <Champ label="Titre" htmlFor="document-titre" requis erreur={errors.titre?.message}>
         <Input {...ariaErreur('document-titre', errors.titre)} {...register('titre')} />
+      </Champ>
+      <Champ
+        label="Date du document"
+        htmlFor="document-date"
+        requis
+        erreur={errors.dateDocument?.message}
+        aide="Date portée par le document (signature, émission…). Elle sert de point de départ à sa durée de conservation."
+      >
+        <Input type="date" max={dayjs().format('YYYY-MM-DD')} {...ariaErreur('document-date', errors.dateDocument)} {...register('dateDocument')} />
       </Champ>
       <Champ label="Description" htmlFor="document-description">
         <Textarea id="document-description" rows={2} {...register('description')} />

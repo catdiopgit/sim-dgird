@@ -1,5 +1,6 @@
-import { FolderTree } from 'lucide-react';
+import { CalendarClock, FolderTree } from 'lucide-react';
 import { useEffect, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { Button } from '../../components/ui/button';
 import { PageHeader } from '../../components/ui/page-header';
 import { Skeleton } from '../../components/ui/skeleton';
@@ -17,7 +18,8 @@ import { DocumentPreviewModal } from './DocumentPreviewModal';
 // dossier sélectionné à droite (sous-dossiers puis documents en cartes),
 // recherche globale, prévisualisation et téléchargement tracés.
 export function ArchivesPage() {
-  const { profile } = useProfile();
+  const { profile, can } = useProfile();
+  const navigate = useNavigate();
   const organisationId = profile?.organisation_id;
 
   const { data: dossiers } = useDossiers(organisationId);
@@ -65,6 +67,12 @@ export function ArchivesPage() {
               <FolderTree className="text-muted-foreground" />
               Dossiers
             </Button>
+            {can('ged', 'archiver') && (
+              <Button variant="outline" onClick={() => navigate('/ged/echeancier')}>
+                <CalendarClock className="text-muted-foreground" />
+                Échéancier
+              </Button>
+            )}
             {/* Archivage annuel : livré en v8.7. */}
           </>
         }

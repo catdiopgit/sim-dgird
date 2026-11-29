@@ -2,7 +2,7 @@ import { BadRequestException, Body, Controller, Get, Param, Post, Res, UploadedF
 import { FileInterceptor } from '@nestjs/platform-express';
 import { memoryStorage } from 'multer';
 import type { Response } from 'express';
-import { IsInt, IsOptional, IsString, IsUUID } from 'class-validator';
+import { IsDateString, IsOptional, IsString, IsUUID } from 'class-validator';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 import type { AuthenticatedUser } from '../auth/strategies/jwt.strategy';
 import { GedStorageService } from './ged-storage.service';
@@ -15,7 +15,7 @@ class AjouterDocumentDto {
   @IsOptional() @IsString() description?: string | null;
   @IsOptional() @IsUUID() categorieId?: string | null;
   @IsOptional() @IsUUID() confidentialiteValeurId?: string | null;
-  @IsOptional() @IsInt() dureeConservationMois?: number | null;
+  @IsOptional() @IsDateString() dateDocument?: string | null;
 }
 
 class VerserVersionDto {

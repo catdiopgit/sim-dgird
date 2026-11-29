@@ -19,6 +19,7 @@ import { fr } from '../../utils/dateFr';
 import { estConfidentiel } from '../courrier/courrierAffichage';
 import { DocumentDroitsPanel } from './DocumentDroitsPanel';
 import { DocumentVersionsPanel } from './DocumentVersionsPanel';
+import { DocumentConservationPanel } from './conservation/DocumentConservationPanel';
 
 function Ligne({ label, children, pleine }: { label: string; children: ReactNode; pleine?: boolean }) {
   return (
@@ -146,6 +147,8 @@ export function DocumentDetailPage() {
         </Card>
 
         <DocumentVersionsPanel documentId={document.id} versionCouranteId={document.version_courante_id} peutVerser={peutVerser} />
+
+        <DocumentConservationPanel document={document} peutArchiver={estArchiviste} />
 
         {peutGererDroits && (
           <div className="xl:col-span-2">

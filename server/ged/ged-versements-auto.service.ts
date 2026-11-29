@@ -389,6 +389,8 @@ export class GedVersementsAutoService {
           entiteId: versement.entiteId,
           titre: `${e.reference} — ${p.est_scan ? 'Courrier' : p.nom_fichier.replace(/\.[^.]+$/, '')}`,
           description: e.libelle,
+          // Point de départ de la DUA : la date du courrier.
+          dateDocument: e.date,
           createdBy: user.id,
         }),
       );

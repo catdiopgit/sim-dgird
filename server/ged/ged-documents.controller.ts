@@ -1,5 +1,5 @@
 import { Body, Controller, Get, Param, Patch, Post } from '@nestjs/common';
-import { IsArray, IsInt, IsOptional, IsString, IsUUID } from 'class-validator';
+import { IsArray, IsDateString, IsOptional, IsString, IsUUID } from 'class-validator';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 import type { AuthenticatedUser } from '../auth/strategies/jwt.strategy';
 import { GedDocumentsService, type ClasserDocumentData, type ModifierDocumentData } from './ged-documents.service';
@@ -9,13 +9,15 @@ class ModifierDocumentDto implements ModifierDocumentData {
   @IsOptional() @IsString() titre?: string;
   @IsOptional() @IsString() description?: string | null;
   @IsOptional() @IsUUID() confidentialiteValeurId?: string | null;
-  @IsOptional() @IsInt() dureeConservationMois?: number | null;
+  @IsOptional() @IsDateString() dateDocument?: string;
 }
 
 class ClasserDocumentDto implements ClasserDocumentData {
   @IsOptional() @IsString() titre?: string;
   @IsOptional() @IsUUID() dossierId?: string | null;
   @IsOptional() @IsArray() @IsString({ each: true }) motsCles?: string[];
+  @IsOptional() @IsDateString() dateDocument?: string;
+  @IsOptional() @IsUUID() categorieConservationId?: string | null;
 }
 
 @Controller('ged')

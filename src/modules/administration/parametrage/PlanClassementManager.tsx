@@ -12,6 +12,7 @@ import {
   FolderTree,
   Lock,
   Pencil,
+  TableProperties,
   Trash2,
 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
@@ -40,6 +41,9 @@ import {
   useSupprimerDossierGed,
 } from '../../../hooks/ged/useDossiers';
 import { message } from '../../../lib/notifications';
+import { useCategoriesConservation, useLiensDossierCategories } from '../../../hooks/ged/useConservation';
+import { DossierCategoriesModal } from '../../ged/conservation/DossierCategoriesModal';
+import { construireResolveurRubriques } from '../../ged/conservation/heritage';
 import { DossierFormModal } from '../../ged/DossierFormModal';
 import { comparerDossiers, modifierDossierGed, type GedDossier } from '../../../services/ged/dossiers';
 
@@ -82,6 +86,12 @@ export function PlanClassementManager({ organisationId, peutModifier }: Props) {
   const supprimer = useSupprimerDossierGed(organisationId);
   const importer = useImporterPlanDirectionRoutes(organisationId);
   const [modalState, setModalState] = useState<ModalState>(null);
+  const { data: liens } = useLiensDossierCategories();
+  const { data: categories } = useCategoriesConservation();
+  const [dossierCategories, setDossierCategories] = useState<GedDossier | null>(null);
+  const resoudre = useMemo(() => construireResolveurRubriques(dossiers ?? [], liens ?? []), [dossiers, liens]);
+  const codeCategorie = useMemo(() => new Map((categories ?? []).map((c) => [c.id, c.code])), [categories]);
+  const libelleDossier = useMemo(() => new Map((dossiers ?? []).map((d) => [d.id, d.libelle])), [dossiers]);
   const [aSupprimer, setASupprimer] = useState<GedDossier | null>(null);
   const [producteurs, setProducteurs] = useState<GedDossier | null>(null);
   const [deplacement, setDeplacement] = useState(false);
@@ -151,6 +161,7 @@ export function PlanClassementManager({ organisationId, peutModifier }: Props) {
                   {producteursNoms.length === 1 ? producteursNoms[0] : `${producteursNoms.length} entités`}
                 </Badge>
               )}
+              <ResumeCategories parametrage={resoudre(d.id)} codeCategorie={codeCategorie} />
               {d.actif === false && (
                 <Badge variant="warning" shape="pill" className="shrink-0">
                   Désactivé
@@ -188,6 +199,10 @@ export function PlanClassementManager({ organisationId, peutModifier }: Props) {
                   <Building2 />
                   Entités productrices…
                 </DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => setDossierCategories(d)}>
+                  <TableProperties />
+                  Catégories du tableau de gestion…
+                </DropdownMenuItem>
                 <DropdownMenuSeparator />
                 <DropdownMenuItem onSelect={() => modifier.mutate({ p_dossier_id: d.id, p_actif: d.actif === false })}>
                   {d.actif === false ? <Eye /> : <EyeOff />}
@@ -210,7 +225,7 @@ export function PlanClassementManager({ organisationId, peutModifier }: Props) {
       });
     };
     return construireNoeuds(null);
-  }, [dossiers, enfantsParParent, entiteParId, peutModifier, deplacement, modifier]);
+  }, [dossiers, enfantsParParent, entiteParId, peutModifier, deplacement, modifier, resoudre, codeCategorie]);
 
   if (isLoading) return <Skeleton className="h-64 w-full" />;
 
@@ -235,6 +250,8 @@ export function PlanClassementManager({ organisationId, peutModifier }: Props) {
         parents sont <b>verrouillés</b> <Lock className="inline size-3.5 align-[-2px]" aria-hidden /> (ainsi que le
         déplacement et la suppression). L'intitulé, l'ordre et les sous-dossiers restent modifiables. Les{' '}
         <b>entités productrices</b> d'une série limitent le dépôt aux agents de ces entités.
+        Chaque rubrique porte les <b>catégories du tableau de gestion</b> (DUA et sort final) proposées au classement ; un
+        sous-dossier sans paramétrage propre hérite de celui de son parent.
       </Encart>
 
       {vide ? (
@@ -284,6 +301,16 @@ export function PlanClassementManager({ organisationId, peutModifier }: Props) {
         organisationId={organisationId}
         entites={(entites ?? []).map((e) => ({ id: e.id, libelle: e.sigle ? `${e.sigle} — ${e.libelle}` : e.libelle }))}
         onClose={() => setProducteurs(null)}
+      />
+
+      <DossierCategoriesModal
+        dossier={dossierCategories}
+        parametrage={dossierCategories ? resoudre(dossierCategories.id) : null}
+        libelleSource={(() => {
+          const source = dossierCategories ? resoudre(dossierCategories.id).sourceId : null;
+          return source ? (libelleDossier.get(source) ?? null) : null;
+        })()}
+        onClose={() => setDossierCategories(null)}
       />
     </div>
   );
@@ -339,5 +366,29 @@ function EntitesProductricesModal({
         ))}
       </div>
     </FormDialog>
+  );
+}
+
+function ResumeCategories({
+  parametrage,
+  codeCategorie,
+}: {
+  parametrage: ReturnType<ReturnType<typeof construireResolveurRubriques>>;
+  codeCategorie: Map<string, string>;
+}) {
+  if (parametrage.categorieIds.length === 0) return null;
+  const defaut = parametrage.parDefautId ? codeCategorie.get(parametrage.parDefautId) : null;
+  const autres = parametrage.categorieIds.length - (defaut ? 1 : 0);
+  const texte = [defaut, autres > 0 ? `+${autres}` : null].filter(Boolean).join(' ');
+  return (
+    <Badge
+      variant={parametrage.herite ? 'muted' : 'outline'}
+      shape="pill"
+      className={parametrage.herite ? 'text-muted-foreground' : undefined}
+      title={parametrage.herite ? 'Catégories héritées du dossier parent' : 'Catégories du tableau de gestion de cette rubrique'}
+    >
+      <TableProperties />
+      {parametrage.herite ? `hérité · ${texte}` : texte}
+    </Badge>
   );
 }

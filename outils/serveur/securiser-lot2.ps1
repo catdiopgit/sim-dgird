@@ -62,7 +62,7 @@ function Definir-Entete($nom, $valeur) {
   if ($valeur) { $a = $xml.CreateElement('add'); $a.SetAttribute('name', $nom); $a.SetAttribute('value', $valeur); $headers.AppendChild($a) | Out-Null }
 }
 Definir-Entete 'X-Powered-By' $null
-Definir-Entete 'Content-Security-Policy' "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; frame-src 'self' blob:; object-src 'self' blob:; base-uri 'self'; form-action 'self'; frame-ancestors 'self'"
+Definir-Entete 'Content-Security-Policy' "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; frame-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'"
 Definir-Entete 'Permissions-Policy' 'camera=(), microphone=(), geolocation=(), payment=(), usb=()'
 Definir-Entete 'X-Content-Type-Options' 'nosniff'
 Definir-Entete 'X-Frame-Options' 'SAMEORIGIN'

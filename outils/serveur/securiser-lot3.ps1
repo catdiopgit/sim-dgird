@@ -188,8 +188,11 @@ if ($csp -ne $contenuWeb) {
 Start-Sleep 2
 if (Tester-Site) {
   $reponse = Invoke-WebRequest 'http://localhost:8080/' -UseBasicParsing -TimeoutSec 15
-  $powered = $reponse.Headers['X-Powered-By']
-  if ($powered) { $resultats += "IIS : l'en-tête X-Powered-By est toujours présent ($powered) : le retirer dans le Gestionnaire IIS (niveau serveur, En-têtes de réponse HTTP)" } else { $resultats += 'IIS : en-tête X-Powered-By retiré' }
+  # Contrôle sur une réponse relayée par ARR (/api) : la page d'accueil, servie
+  # sans ARR, ne porte jamais l'en-tête d'ARR.
+  try { $powered = (Invoke-WebRequest 'http://localhost:8080/api/auth/me' -UseBasicParsing -TimeoutSec 15).Headers['X-Powered-By'] }
+  catch { $powered = if ($_.Exception.Response) { $_.Exception.Response.Headers['X-Powered-By'] } else { $null } }
+  if ($powered) { $resultats += "IIS : l'en-tête X-Powered-By est toujours présent sur l'API ($powered) : lancer retirer-entete-arr.ps1" } else { $resultats += "IIS : en-tête X-Powered-By absent des réponses de l'API" }
   $cspLue = [string]$reponse.Headers['Content-Security-Policy']
   if ($cspLue -match "object-src 'none'" -and $cspLue -notmatch "unsafe-inline") { $resultats += "IIS : CSP durcie (object-src 'none', style-src sans 'unsafe-inline')" } else { $resultats += "IIS : CSP pas encore durcie : relancer securiser-lot2.ps1 puis ce script" }
 } else {

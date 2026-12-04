@@ -7,8 +7,10 @@
 # 1. Règle de réécriture sortante du site : vide l'en-tête (la version d'ARR
 #    n'est plus divulguée). Elle reste en place tant que l'étape 2 n'a pas prouvé
 #    qu'elle est inutile.
-# 2. Réglage d'ARR arrResponseHeader = false (niveau serveur) : ARR n'ajoute plus
-#    l'en-tête. Si l'en-tête disparaît aussi sans la règle, celle-ci est retirée.
+# 2. Réglage d'ARR arrResponseHeader = false (niveau serveur), puis redémarrage
+#    d'IIS (ARR ne relit ce réglage qu'à ce moment-là ; coupure de quelques
+#    secondes) : ARR n'ajoute plus l'en-tête. Si l'en-tête disparaît aussi sans
+#    la règle, celle-ci est retirée.
 # Chaque étape est contrôlée sur une réponse de l'API et affichée ; en cas
 # d'échec d'une étape, sa configuration précédente est remise.
 $ErrorActionPreference = 'Stop'
@@ -95,6 +97,8 @@ try {
   Write-Output "Résultat : version d'ARR masquée (en-tête vide), en-tête non supprimé."
   Write-Output "Sauvegarde : $sauvegarde"; return
 }
+# ARR ne relit ce réglage qu'au redémarrage d'IIS (coupure de quelques secondes).
+iisreset | Out-Null
 $r2 = Lire-ReponseApi
 Write-Output "Étape 2, arrResponseHeader = false (règle encore en place) : $(Decrire $r2)"
 Retirer-Regle
@@ -107,6 +111,7 @@ if ((Tester-Site) -and (Api-Ok $r3) -and -not $r3.Present) {
   # remet le réglage d'ARR d'origine.
   Copy-Item $webConfigEtape1 $webConfig -Force
   Copy-Item (Join-Path $sauvegarde 'applicationHost.config.avant') $appHost -Force
+  iisreset | Out-Null
   $r4 = Lire-ReponseApi
   Write-Output "Sans la règle, l'en-tête revient : règle remise et réglage d'ARR d'origine. État final : $(Decrire $r4)"
   Write-Output "Résultat : version d'ARR masquée (en-tête vide), en-tête non supprimé."

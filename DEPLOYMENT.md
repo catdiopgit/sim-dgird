@@ -261,7 +261,7 @@ En cas de souci, consulter les fichiers de log configurés ci-dessus.
   `outils\serveur\securiser-lot1.ps1`, `securiser-lot2.ps1` puis
   `securiser-lot3.ps1`. Le lot 3 répond au test de sécurité SENUM
   (SENUM-CYB-SIM-2026-001) : API et PostgreSQL en écoute locale seulement,
-  pare-feu vérifié, en-tête `X-Powered-By: ARR/3.0` retiré, CSP durcie. Si
+  pare-feu vérifié, en-tête `X-Powered-By: ARR/3.0` retiré, CSP durcie (`object-src 'none'`, `style-src 'self'` sans `'unsafe-inline'`). Si
   le pare-feu Windows est éteint, relancer avec `-ActiverPareFeu` ;
   `-PosteAdmin <adresse>` limite le bureau à distance, SMB et WinRM au poste
   d'administration (lancer alors le script depuis ce poste ou la console).

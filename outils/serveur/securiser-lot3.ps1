@@ -21,7 +21,7 @@
 #     depuis d'autres postes ;
 #  3. vérifie le pare-feu et (re)pose les règles de blocage 3001 et 5432 ;
 #  4. retire l'en-tête « X-Powered-By: ARR/3.0 » posé au niveau du serveur IIS
-#     et durcit la CSP (object-src 'none').
+#     et durcit la CSP (object-src 'none', style-src sans 'unsafe-inline').
 # Chaque étape est vérifiée ; en cas d'échec, la configuration précédente est remise.
 param(
   [switch]$ActiverPareFeu,
@@ -178,16 +178,20 @@ if ($entetesServeur.Collection | Where-Object { $_.name -eq 'X-Powered-By' }) {
   Copy-Item "$env:windir\System32\inetsrv\config\applicationHost.config" (Join-Path $sauvegarde 'applicationHost.config.avant') -Force
   Remove-WebConfigurationProperty -PSPath $niveauServeur -Filter 'system.webServer/httpProtocol/customHeaders' -Name '.' -AtElement @{ name = 'X-Powered-By' }
 }
+# CSP : object-src 'none' et style-src sans 'unsafe-inline' (les écrans du SIM
+# n'injectent plus de styles en ligne depuis cette version).
 $contenuWeb = [IO.File]::ReadAllText($webConfig)
-if ($contenuWeb -match "object-src 'self' blob:") {
-  [IO.File]::WriteAllText($webConfig, $contenuWeb.Replace("object-src 'self' blob:", "object-src 'none'"), (New-Object Text.UTF8Encoding $false))
+$csp = $contenuWeb.Replace("object-src 'self' blob:", "object-src 'none'").Replace("style-src 'self' 'unsafe-inline'", "style-src 'self'")
+if ($csp -ne $contenuWeb) {
+  [IO.File]::WriteAllText($webConfig, $csp, (New-Object Text.UTF8Encoding $false))
 }
 Start-Sleep 2
 if (Tester-Site) {
   $reponse = Invoke-WebRequest 'http://localhost:8080/' -UseBasicParsing -TimeoutSec 15
   $powered = $reponse.Headers['X-Powered-By']
   if ($powered) { $resultats += "IIS : l'en-tête X-Powered-By est toujours présent ($powered) : le retirer dans le Gestionnaire IIS (niveau serveur, En-têtes de réponse HTTP)" } else { $resultats += 'IIS : en-tête X-Powered-By retiré' }
-  if ($reponse.Headers['Content-Security-Policy'] -match "object-src 'none'") { $resultats += "IIS : CSP durcie (object-src 'none')" } else { $resultats += "IIS : CSP sans object-src 'none' : relancer securiser-lot2.ps1 puis ce script" }
+  $cspLue = [string]$reponse.Headers['Content-Security-Policy']
+  if ($cspLue -match "object-src 'none'" -and $cspLue -notmatch "unsafe-inline") { $resultats += "IIS : CSP durcie (object-src 'none', style-src sans 'unsafe-inline')" } else { $resultats += "IIS : CSP pas encore durcie : relancer securiser-lot2.ps1 puis ce script" }
 } else {
   Copy-Item (Join-Path $sauvegarde 'web.config.avant') $webConfig -Force
   if (Test-Path (Join-Path $sauvegarde 'applicationHost.config.avant')) {

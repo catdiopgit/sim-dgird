@@ -21,7 +21,8 @@ async function bootstrap() {
     helmet({
       crossOriginResourcePolicy: { policy: 'same-origin' },
       // Tant que le SIM est servi en HTTP, pas de montée forcée en HTTPS.
-      contentSecurityPolicy: { directives: { upgradeInsecureRequests: null } },
+      // Styles : fichiers du SIM seulement, sans 'unsafe-inline' (test SENUM, V4).
+      contentSecurityPolicy: { directives: { upgradeInsecureRequests: null, styleSrc: ["'self'"], fontSrc: ["'self'", 'data:'] } },
     }),
   );
   if (process.env.CORS_ORIGIN) {

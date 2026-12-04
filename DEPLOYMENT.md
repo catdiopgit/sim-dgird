@@ -86,6 +86,9 @@ DB_SSL=false
 
 JWT_SECRET=<générer : openssl rand -base64 48, ou node -e "console.log(require('crypto').randomBytes(48).toString('base64'))">
 JWT_EXPIRES_IN=8h
+# Jeton de session en cookie HttpOnly : passer à true une fois le SIM servi en
+# HTTPS (cookie « Secure », jamais envoyé en clair).
+COOKIE_SECURE=false
 
 ENCRYPTION_KEY=<générer : node -e "console.log(require('crypto').randomBytes(32).toString('base64'))">
 
@@ -320,3 +323,5 @@ Une fois un nom de domaine pointé vers l'IP du VPS (enregistrement DNS A) :
    dans le bundle JS à la compilation, elle ne se lit pas dynamiquement.
 4. Optionnel : rediriger tout le trafic HTTP vers HTTPS (règle URL Rewrite
    supplémentaire dans `web.config`).
+5. Mettre `COOKIE_SECURE=true` dans `.env` puis redémarrer `SimDgirdApi` :
+   le cookie de session ne sera plus jamais envoyé en HTTP.

@@ -1,3 +1,5 @@
+// En premier : réglages imposés par la CSP (voir le fichier).
+import './lib/csp/zodSansEval';
 // v8.6.6 : polices hébergées par le SIM (plus d'appel à Google Fonts).
 import '@fontsource/inter/latin-400.css';
 import '@fontsource/inter/latin-500.css';

@@ -5,6 +5,7 @@ import { ValidationPipe } from '@nestjs/common';
 import helmet from 'helmet';
 import { AppModule } from './app.module';
 import { QueryFailedFilter } from './common/filters/query-failed.filter';
+import { protectionCsrf } from './auth/session-cookie';
 
 async function bootstrap() {
   const app = await NestFactory.create<NestExpressApplication>(AppModule);
@@ -20,12 +21,16 @@ async function bootstrap() {
     helmet({
       crossOriginResourcePolicy: { policy: 'same-origin' },
       // Tant que le SIM est servi en HTTP, pas de montée forcée en HTTPS.
-      contentSecurityPolicy: { directives: { upgradeInsecureRequests: null } },
+      // Styles : fichiers du SIM seulement, sans 'unsafe-inline' (test SENUM, V4).
+      contentSecurityPolicy: { directives: { upgradeInsecureRequests: null, styleSrc: ["'self'"], fontSrc: ["'self'", 'data:'] } },
     }),
   );
   if (process.env.CORS_ORIGIN) {
-    app.enableCors({ origin: process.env.CORS_ORIGIN.split(',').map((o) => o.trim()) });
+    // credentials : le cookie de session accompagne les appels de l'origine autorisée.
+    app.enableCors({ origin: process.env.CORS_ORIGIN.split(',').map((o) => o.trim()), credentials: true });
   }
+  // Jeton de session en cookie HttpOnly : contrôle CSRF sur les requêtes qui modifient.
+  app.use(protectionCsrf);
   app.useGlobalPipes(new ValidationPipe({ whitelist: true, transform: true }));
   app.useGlobalFilters(new QueryFailedFilter());
   app.setGlobalPrefix('api');

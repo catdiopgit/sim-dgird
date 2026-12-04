@@ -3,6 +3,7 @@ import { ConfigService } from '@nestjs/config';
 import { PassportStrategy } from '@nestjs/passport';
 import { ExtractJwt, Strategy } from 'passport-jwt';
 import { UtilisateursService } from '../../administration/utilisateurs/utilisateurs.service';
+import { lireCookieSession } from '../session-cookie';
 
 export interface JwtPayload {
   sub: string;
@@ -29,7 +30,8 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
     private readonly utilisateursService: UtilisateursService,
   ) {
     super({
-      jwtFromRequest: ExtractJwt.fromAuthHeaderAsBearerToken(),
+      // Cookie HttpOnly du navigateur, ou en-tête Bearer des scripts.
+      jwtFromRequest: ExtractJwt.fromExtractors([ExtractJwt.fromAuthHeaderAsBearerToken(), lireCookieSession]),
       ignoreExpiration: false,
       secretOrKey: configService.getOrThrow<string>('JWT_SECRET'),
     });

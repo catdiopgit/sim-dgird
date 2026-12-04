@@ -86,6 +86,9 @@ DB_SSL=false
 
 JWT_SECRET=<générer : openssl rand -base64 48, ou node -e "console.log(require('crypto').randomBytes(48).toString('base64'))">
 JWT_EXPIRES_IN=8h
+# Jeton de session en cookie HttpOnly : passer à true une fois le SIM servi en
+# HTTPS (cookie « Secure », jamais envoyé en clair).
+COOKIE_SECURE=false
 
 ENCRYPTION_KEY=<générer : node -e "console.log(require('crypto').randomBytes(32).toString('base64'))">
 
@@ -214,7 +217,7 @@ En cas de souci, consulter les fichiers de log configurés ci-dessus.
       <rules>
         <rule name="API proxy" stopProcessing="true">
           <match url="^api/(.*)" />
-          <action type="Rewrite" url="http://localhost:3001/api/{R:1}" />
+          <action type="Rewrite" url="http://127.0.0.1:3001/api/{R:1}" />
         </rule>
         <rule name="SPA fallback" stopProcessing="true">
           <match url=".*" />
@@ -254,6 +257,16 @@ En cas de souci, consulter les fichiers de log configurés ci-dessus.
   d'emails toutes les 5 min) tournent tant que le service `SimDgirdApi`
   est démarré ; l'envoi d'email ne fonctionnera que si des `parametres_smtp`
   sont configurés pour l'organisation (Administration → Paramétrage).
+- Sécurisation du serveur : lancer en administrateur, dans l'ordre,
+  `outils\serveur\securiser-lot1.ps1`, `securiser-lot2.ps1` puis
+  `securiser-lot3.ps1`. Le lot 3 répond au test de sécurité SENUM
+  (SENUM-CYB-SIM-2026-001) : API et PostgreSQL en écoute locale seulement,
+  pare-feu vérifié, en-tête `X-Powered-By: ARR/3.0` retiré, CSP durcie (`object-src 'none'`, `style-src 'self'` sans `'unsafe-inline'`). Si
+  le pare-feu Windows est éteint, relancer avec `-ActiverPareFeu` ;
+  `-PosteAdmin <adresse>` limite le bureau à distance, SMB et WinRM au poste
+  d'administration (lancer alors le script depuis ce poste ou la console).
+  Contrôle depuis un autre poste : `Test-NetConnection <serveur> -Port 3001`
+  et `-Port 5432` doivent échouer.
 
 ## 9. Mises à jour futures
 
@@ -310,3 +323,5 @@ Une fois un nom de domaine pointé vers l'IP du VPS (enregistrement DNS A) :
    dans le bundle JS à la compilation, elle ne se lit pas dynamiquement.
 4. Optionnel : rediriger tout le trafic HTTP vers HTTPS (règle URL Rewrite
    supplémentaire dans `web.config`).
+5. Mettre `COOKIE_SECURE=true` dans `.env` puis redémarrer `SimDgirdApi` :
+   le cookie de session ne sera plus jamais envoyé en HTTP.

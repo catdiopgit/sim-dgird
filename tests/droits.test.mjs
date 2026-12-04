@@ -77,7 +77,9 @@ async function connecter(compte) {
   });
   const d = await r.json();
   assert.equal(r.status, 200, `connexion ${compte.email} : ${r.status} ${d.message ?? ''}`);
-  const jeton = d.accessToken ?? d.access_token;
+  // Le jeton est posé en cookie HttpOnly (Set-Cookie), plus dans la réponse ;
+  // le script le renvoie en en-tête Bearer.
+  const jeton = /sim_session=([^;]+)/.exec(r.headers.get('set-cookie') ?? '')?.[1];
   jetons.set(compte.email, jeton);
   return jeton;
 }

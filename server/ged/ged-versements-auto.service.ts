@@ -60,7 +60,7 @@ const sansAccents = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').to
 // des éléments clôturés des modules (courriers par direction et par sens,
 // projets par direction et par projet, marchés par direction et par type),
 // sur une période choisie (jamais l'année en cours). Les versements sont créés
-// déjà soumis : l'archiviste les réceptionne, contrôle, classe et archive comme
+// déjà soumis : l'archiviste les traite (archiver ou renvoyer) comme
 // un versement ordinaire.
 @Injectable()
 export class GedVersementsAutoService {
@@ -370,6 +370,11 @@ export class GedVersementsAutoService {
         where courrier_id = $1 and storage_path is not null order by est_scan desc, created_at`,
       [e.id],
     );
+    // Le document versé garde le niveau de confidentialité du courrier.
+    const niveau: Array<{ confidentialite_valeur_id: string | null }> = await this.dataSource.query(
+      'select confidentialite_valeur_id from courriers where id = $1',
+      [e.id],
+    );
     const racine = path.resolve(getStorageRoot());
     let n = 0;
     for (const p of pieces) {
@@ -391,6 +396,7 @@ export class GedVersementsAutoService {
           description: e.libelle,
           // Point de départ de la DUA : la date du courrier.
           dateDocument: e.date,
+          confidentialiteValeurId: niveau[0]?.confidentialite_valeur_id ?? null,
           createdBy: user.id,
         }),
       );

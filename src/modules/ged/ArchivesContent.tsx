@@ -6,6 +6,7 @@ import { Skeleton } from '../../components/ui/skeleton';
 import { telechargerVersion, useInfosFichierDocuments } from '../../hooks/ged/useDocuments';
 import { CLE_NON_CLASSES, useCompteurDocumentsParDossier, useDossiers } from '../../hooks/ged/useDossiers';
 import { useRechercheDocuments } from '../../hooks/ged/useRechercheGed';
+import { useVersements } from '../../hooks/ged/useVersements';
 import type { Document } from '../../services/ged/documents';
 import { comparerDossiers } from '../../services/ged/dossiers';
 import type { RechercheDocumentsPayload } from '../../services/ged/recherche';
@@ -16,6 +17,7 @@ import type { TriArchives, VueArchives } from './ArchivesToolbar';
 interface Props {
   organisationId: string;
   dossierSelectionneId: string | null;
+  versementId: string | null;
   onNaviguerDossier: (id: string) => void;
   texteRecherche: string;
   vue: VueArchives;
@@ -28,6 +30,7 @@ const nbFichiers = (n: number) => `${n} fichier${n > 1 ? 's' : ''}`;
 export function ArchivesContent({
   organisationId,
   dossierSelectionneId,
+  versementId,
   onNaviguerDossier,
   texteRecherche,
   vue,
@@ -35,33 +38,38 @@ export function ArchivesContent({
   onOuvrirDocument,
 }: Props) {
   const { data: dossiers } = useDossiers(organisationId);
-  const { compteurs } = useCompteurDocumentsParDossier(organisationId);
+  const { cumules } = useCompteurDocumentsParDossier(organisationId, versementId);
+  const { data: versements } = useVersements(organisationId);
+  const codeVersement = useMemo(
+    () => new Map((versements ?? []).map((v) => [v.id, v.code_archivage ?? v.objet])),
+    [versements],
+  );
 
   const enRecherche = texteRecherche.trim().length > 0;
   const estNonClasses = !enRecherche && dossierSelectionneId === CLE_NON_CLASSES;
   const estRacine = !enRecherche && dossierSelectionneId === null;
+  // Filtre par versement depuis la racine : tous ses documents, à plat.
+  const versementAPlat = estRacine && Boolean(versementId);
+  const afficherEmplacement = enRecherche || versementAPlat;
 
   const dossierParId = useMemo(() => new Map((dossiers ?? []).map((d) => [d.id, d])), [dossiers]);
 
-  // Les sous-dossiers viennent du plan de classement déjà chargé, jamais
-  // d'une requête documents — à la racine, seuls les dossiers de premier
-  // niveau apparaissent (les documents dossier_id=null vivent dans le
-  // dossier virtuel "Non classés" du panneau gauche, pas ici).
+  // Les sous-rubriques viennent du plan de classement déjà chargé, jamais
+  // d'une requête documents. À la racine, seules les séries apparaissent (les
+  // documents dossier_id=null vivent dans le dossier virtuel "Non classés" du
+  // panneau gauche). Avec un filtre par versement, seules les rubriques qui
+  // contiennent ses documents restent.
   const sousDossiers = useMemo(() => {
-    if (enRecherche || estNonClasses) return [];
+    if (enRecherche || estNonClasses || versementAPlat) return [];
     const parentId = estRacine ? null : dossierSelectionneId;
     return (dossiers ?? [])
-      .filter((d) => d.parent_dossier_id === parentId)
+      .filter((d) => d.parent_dossier_id === parentId && (!versementId || Boolean(cumules.get(d.id))))
       .sort(comparerDossiers);
-  }, [dossiers, enRecherche, estNonClasses, estRacine, dossierSelectionneId]);
+  }, [dossiers, enRecherche, estNonClasses, estRacine, versementAPlat, versementId, cumules, dossierSelectionneId]);
 
-  const cleVue = enRecherche
-    ? `recherche:${texteRecherche}`
-    : estNonClasses
-      ? 'non_classes'
-      : estRacine
-        ? 'racine'
-        : `dossier:${dossierSelectionneId}`;
+  const cleVue = `${versementId ?? 'tous'}|${
+    enRecherche ? `recherche:${texteRecherche}` : estNonClasses ? 'non_classes' : estRacine ? 'racine' : `dossier:${dossierSelectionneId}`
+  }`;
 
   const [page, setPage] = useState(0);
   const [documentsAccumules, setDocumentsAccumules] = useState<Document[]>([]);
@@ -70,13 +78,16 @@ export function ArchivesContent({
     setDocumentsAccumules([]);
   }, [cleVue]);
 
+  const filtreVersement = versementId ? { p_versement_id: versementId } : {};
   const payload: RechercheDocumentsPayload | null = enRecherche
-    ? { p_texte: texteRecherche }
+    ? { p_texte: texteRecherche, ...filtreVersement }
     : estNonClasses
-      ? { p_seulement_non_classes: true }
-      : estRacine
-        ? null
-        : { p_dossier_id: dossierSelectionneId };
+      ? { p_seulement_non_classes: true, ...filtreVersement }
+      : versementAPlat
+        ? filtreVersement
+        : estRacine
+          ? null
+          : { p_dossier_id: dossierSelectionneId, ...filtreVersement };
 
   const { data: pageDocuments, isLoading, pagePleine } = useRechercheDocuments(payload ?? {}, payload !== null, page);
 
@@ -116,7 +127,11 @@ export function ArchivesContent({
   };
 
   const infosDe = (d: Document) => (d.version_courante_id ? infosParVersionId.get(d.version_courante_id) : undefined);
-  const emplacement = (d: Document) => (d.dossier_id && dossierParId.get(d.dossier_id)?.libelle) || 'Non classé';
+  const emplacement = (d: Document) => {
+    const r = d.dossier_id ? dossierParId.get(d.dossier_id) : undefined;
+    return r ? `${r.code} — ${r.libelle}` : 'Non classé';
+  };
+  const versementDe = (d: Document) => (d.versement_id ? (codeVersement.get(d.versement_id) ?? null) : null);
   const dateArchivage = (d: Document) => (d.date_archivage ? fr(d.date_archivage).format('DD/MM/YYYY') : '—');
 
   if (chargementInitial) {
@@ -139,7 +154,9 @@ export function ArchivesContent({
               ? 'Aucun document ne correspond à cette recherche.'
               : estNonClasses
                 ? 'Aucun document non classé.'
-                : 'Ce dossier est vide.'
+                : versementId
+                  ? 'Aucun document de ce versement ici.'
+                  : 'Cette rubrique est vide.'
           }
         />
       </div>
@@ -160,7 +177,8 @@ export function ArchivesContent({
             <thead>
               <tr className="border-b border-border text-left text-[12px] text-muted-foreground">
                 <th className="py-3 pl-4 pr-4 font-medium">Nom</th>
-                <th className="py-3 pr-4 font-medium">{enRecherche ? 'Dossier' : 'Éléments'}</th>
+                <th className="py-3 pr-4 font-medium">{afficherEmplacement ? 'Rubrique' : 'Éléments'}</th>
+                <th className="py-3 pr-4 font-medium">Versement</th>
                 <th className="py-3 pr-4 font-medium">Date d'archivage</th>
                 <th className="py-3 pr-4 text-right font-medium">Taille</th>
                 <th className="w-12" aria-hidden />
@@ -179,7 +197,8 @@ export function ArchivesContent({
                       {d.libelle}
                     </span>
                   </td>
-                  <td className="py-2.5 pr-4 text-muted-foreground">{nbFichiers(compteurs.get(d.id) ?? 0)}</td>
+                  <td className="py-2.5 pr-4 text-muted-foreground">{nbFichiers(cumules.get(d.id) ?? 0)}</td>
+                  <td className="py-2.5 pr-4 text-muted-foreground">—</td>
                   <td className="py-2.5 pr-4 text-muted-foreground">—</td>
                   <td className="py-2.5 pr-4 text-right text-muted-foreground">—</td>
                   <td />
@@ -200,7 +219,8 @@ export function ArchivesContent({
                         <span className="truncate">{document.titre}</span>
                       </span>
                     </td>
-                    <td className="py-2.5 pr-4 text-muted-foreground">{enRecherche ? emplacement(document) : '—'}</td>
+                    <td className="py-2.5 pr-4 text-muted-foreground">{afficherEmplacement ? emplacement(document) : '—'}</td>
+                    <td className="py-2.5 pr-4 font-mono text-[12px] text-muted-foreground">{versementDe(document) ?? '—'}</td>
                     <td className="py-2.5 pr-4 tabular-nums text-muted-foreground">{dateArchivage(document)}</td>
                     <td className="py-2.5 pr-4 text-right tabular-nums text-muted-foreground">
                       {formatTailleFichier(infos?.taille_octets)}
@@ -242,7 +262,7 @@ export function ArchivesContent({
             <span className="mt-3 truncate text-[13px] font-semibold" title={d.libelle}>
               {d.libelle}
             </span>
-            <span className="text-[12px] text-muted-foreground">{nbFichiers(compteurs.get(d.id) ?? 0)}</span>
+            <span className="text-[12px] text-muted-foreground">{nbFichiers(cumules.get(d.id) ?? 0)}</span>
           </button>
         ))}
 
@@ -288,7 +308,12 @@ export function ArchivesContent({
                 {libelle} · {formatTailleFichier(infos?.taille_octets)}
               </span>
               <span className="text-[12px] text-muted-foreground">{dateArchivage(document)}</span>
-              {enRecherche && <span className="mt-1 truncate text-[12px] text-muted-foreground">{emplacement(document)}</span>}
+              {afficherEmplacement && <span className="mt-1 truncate text-[12px] text-muted-foreground">{emplacement(document)}</span>}
+              {versementDe(document) && (
+                <span className="truncate font-mono text-[11px] text-muted-foreground" title="Versement d'origine">
+                  {versementDe(document)}
+                </span>
+              )}
             </div>
           );
         })}

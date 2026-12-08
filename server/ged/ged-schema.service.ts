@@ -3,6 +3,76 @@ import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource, EntityManager } from 'typeorm';
 import { enregistrerVersionSchema } from '../common/schema-versions';
 
+// Colonnes et tables GED ajoutées au fil des versions, sans migration :
+// appliquées au démarrage de l'API (ci-dessous) et, pour une base neuve, par
+// la migration SchemaGedDemarrage, avant les migrations de la refonte GED qui
+// s'en servent. Idempotent.
+export async function appliquerSchemaGed(q: (sql: string) => Promise<unknown>): Promise<void> {
+  await q('alter table ged_dossiers add column if not exists ordre integer not null default 0');
+  await q('alter table ged_dossiers add column if not exists actif boolean not null default true');
+  await q(
+    `create table if not exists ged_dossier_entites (
+       dossier_id uuid not null references ged_dossiers(id) on delete cascade,
+       entite_id uuid not null references entites(id) on delete cascade,
+       created_at timestamptz not null default now(),
+       primary key (dossier_id, entite_id)
+     )`,
+  );
+  await q('create index if not exists idx_document_versions_hash on document_versions (hash_sha256)');
+  // v8.6.4 : versements — dates extrêmes, code d'archivage (le dossier du versement
+  // dans le plan a été retiré au lot 4 de la refonte).
+  await q('alter table ged_versements add column if not exists date_debut_extreme date');
+  await q('alter table ged_versements add column if not exists date_fin_extreme date');
+  await q('alter table ged_versements add column if not exists code_archivage text');
+  await q('alter table ged_versements add column if not exists soumis_le timestamptz');
+  await q('alter table ged_versements add column if not exists classe_le timestamptz');
+  await q('alter table ged_versements add column if not exists archive_le timestamptz');
+  await q(
+    `create unique index if not exists ux_ged_versements_code_archivage
+     on ged_versements (organisation_id, lower(code_archivage))
+     where code_archivage is not null and supprime_le is null`,
+  );
+  await q(
+    `insert into modules (code, libelle)
+     select 'ged', 'GED' where not exists (select 1 from modules where code = 'ged')`,
+  );
+  // v8.7 : versements automatiques depuis les modules Courrier, Projets, Marchés.
+  await q("alter table ged_versements add column if not exists origine text not null default 'manuel'");
+  await q('alter table ged_versements add column if not exists lancement_id uuid');
+  await q(
+    `create table if not exists ged_lancements_auto (
+       id uuid primary key default gen_random_uuid(),
+       organisation_id uuid not null references organisations(id) on delete cascade,
+       date_debut date not null,
+       date_fin date not null,
+       modules text[] not null,
+       programme boolean not null default false,
+       lance_par uuid references utilisateurs(id) on delete set null,
+       lance_le timestamptz not null default now(),
+       nb_versements integer not null default 0,
+       nb_elements integer not null default 0,
+       nb_documents integer not null default 0,
+       ecartes jsonb not null default '[]'::jsonb
+     )`,
+  );
+  await q(
+    `create table if not exists ged_versement_elements (
+       id uuid primary key default gen_random_uuid(),
+       organisation_id uuid not null references organisations(id) on delete cascade,
+       versement_id uuid not null references ged_versements(id) on delete cascade,
+       type_element text not null check (type_element in ('courrier', 'projet', 'marche')),
+       element_id uuid not null,
+       reference text,
+       libelle text,
+       date_element date,
+       nb_documents integer not null default 0,
+       created_at timestamptz not null default now()
+     )`,
+  );
+  await q('create unique index if not exists ux_ged_versement_elements on ged_versement_elements (type_element, element_id)');
+  await q('create index if not exists idx_ged_versement_elements_versement on ged_versement_elements (versement_id)');
+}
+
 // v8.6 GED : évolutions de schéma et de paramétrage appliquées au démarrage,
 // de façon idempotente (même principe que MarchesSchemaService) :
 //  - plan de classement : ordre d'affichage, activation, entités productrices ;
@@ -35,71 +105,8 @@ export class GedSchemaService implements OnModuleInit {
   }
 
   private async schema(): Promise<void> {
-    const q = (sql: string) => this.dataSource.query(sql);
-    await q('alter table ged_dossiers add column if not exists ordre integer not null default 0');
-    await q('alter table ged_dossiers add column if not exists actif boolean not null default true');
-    await q(
-      `create table if not exists ged_dossier_entites (
-         dossier_id uuid not null references ged_dossiers(id) on delete cascade,
-         entite_id uuid not null references entites(id) on delete cascade,
-         created_at timestamptz not null default now(),
-         primary key (dossier_id, entite_id)
-       )`,
-    );
-    await q('create index if not exists idx_document_versions_hash on document_versions (hash_sha256)');
-    // v8.6.4 : versements — dates extrêmes, code d'archivage, dossier du versement.
-    await q('alter table ged_versements add column if not exists date_debut_extreme date');
-    await q('alter table ged_versements add column if not exists date_fin_extreme date');
-    await q('alter table ged_versements add column if not exists code_archivage text');
-    await q('alter table ged_versements add column if not exists dossier_versement_id uuid references ged_dossiers(id) on delete set null');
-    await q('alter table ged_versements add column if not exists soumis_le timestamptz');
-    await q('alter table ged_versements add column if not exists classe_le timestamptz');
-    await q('alter table ged_versements add column if not exists archive_le timestamptz');
-    await q(
-      `create unique index if not exists ux_ged_versements_code_archivage
-       on ged_versements (organisation_id, lower(code_archivage))
-       where code_archivage is not null and supprime_le is null`,
-    );
-    await q(
-      `insert into modules (code, libelle)
-       select 'ged', 'GED' where not exists (select 1 from modules where code = 'ged')`,
-    );
+    await appliquerSchemaGed((sql) => this.dataSource.query(sql));
     await enregistrerVersionSchema(this.dataSource, 'v8.6-ged', 'GED : plan de classement, entités productrices, doublons');
-    // v8.7 : versements automatiques depuis les modules Courrier, Projets, Marchés.
-    await q("alter table ged_versements add column if not exists origine text not null default 'manuel'");
-    await q('alter table ged_versements add column if not exists lancement_id uuid');
-    await q(
-      `create table if not exists ged_lancements_auto (
-         id uuid primary key default gen_random_uuid(),
-         organisation_id uuid not null references organisations(id) on delete cascade,
-         date_debut date not null,
-         date_fin date not null,
-         modules text[] not null,
-         programme boolean not null default false,
-         lance_par uuid references utilisateurs(id) on delete set null,
-         lance_le timestamptz not null default now(),
-         nb_versements integer not null default 0,
-         nb_elements integer not null default 0,
-         nb_documents integer not null default 0,
-         ecartes jsonb not null default '[]'::jsonb
-       )`,
-    );
-    await q(
-      `create table if not exists ged_versement_elements (
-         id uuid primary key default gen_random_uuid(),
-         organisation_id uuid not null references organisations(id) on delete cascade,
-         versement_id uuid not null references ged_versements(id) on delete cascade,
-         type_element text not null check (type_element in ('courrier', 'projet', 'marche')),
-         element_id uuid not null,
-         reference text,
-         libelle text,
-         date_element date,
-         nb_documents integer not null default 0,
-         created_at timestamptz not null default now()
-       )`,
-    );
-    await q('create unique index if not exists ux_ged_versement_elements on ged_versement_elements (type_element, element_id)');
-    await q('create index if not exists idx_ged_versement_elements_versement on ged_versement_elements (versement_id)');
     await enregistrerVersionSchema(this.dataSource, 'v8.7-versements-auto', 'GED : versements automatiques depuis les modules');
     await enregistrerVersionSchema(this.dataSource, 'v8.6.4-ged-versements', 'GED : dates extrêmes, code d\'archivage, dossier du versement');
   }

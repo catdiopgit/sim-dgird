@@ -2,36 +2,18 @@ import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tansta
 import { message } from '../../lib/notifications';
 import {
   changerStatutConservation,
-  creerCategorieConservation,
   declencherAlertesEcheancier,
-  definirFinValidite,
+  definirDateDepart,
   gelerDocument,
   getIndicateursEcheancier,
   lirePreavisAlerte,
-  listCategoriesConservation,
   listEcheancier,
-  listLiensDossierCategories,
-  modifierCategorieConservation,
   modifierPreavisAlerte,
-  parametrerDossier,
-  supprimerCategorieConservation,
-  type CategorieConservationPayload,
   type FiltresEcheancier,
-  type ModifierCategoriePayload,
   type StatutConservation,
 } from '../../services/ged/conservation';
 
-const CLE_CATEGORIES = ['ged-categories-conservation'];
-const CLE_LIENS = ['ged-liens-dossier-categories'];
 const CLE_PREAVIS = ['ged-preavis-alerte-dua'];
-
-export function useCategoriesConservation() {
-  return useQuery({ queryKey: CLE_CATEGORIES, queryFn: listCategoriesConservation, staleTime: 60_000 });
-}
-
-export function useLiensDossierCategories() {
-  return useQuery({ queryKey: CLE_LIENS, queryFn: listLiensDossierCategories, staleTime: 60_000 });
-}
 
 export function usePreavisAlerte() {
   return useQuery({ queryKey: CLE_PREAVIS, queryFn: lirePreavisAlerte });
@@ -45,45 +27,6 @@ function useInvaliderEcheancier() {
   };
 }
 
-export function useCategorieConservationMutations() {
-  const queryClient = useQueryClient();
-  const invaliderEcheancier = useInvaliderEcheancier();
-  const invalider = () => {
-    void queryClient.invalidateQueries({ queryKey: CLE_CATEGORIES });
-    invaliderEcheancier();
-  };
-
-  const create = useMutation({
-    mutationFn: (payload: CategorieConservationPayload) => creerCategorieConservation(payload),
-    onSuccess: () => {
-      message.success('Catégorie ajoutée au tableau de gestion.');
-      invalider();
-    },
-    onError: (error: Error) => message.error(error.message),
-  });
-
-  const update = useMutation({
-    mutationFn: ({ id, payload }: { id: string; payload: ModifierCategoriePayload }) => modifierCategorieConservation(id, payload),
-    onSuccess: () => {
-      message.success('Catégorie mise à jour.');
-      invalider();
-    },
-    onError: (error: Error) => message.error(error.message),
-  });
-
-  const remove = useMutation({
-    mutationFn: (id: string) => supprimerCategorieConservation(id),
-    onSuccess: () => {
-      message.success('Catégorie supprimée.');
-      invalider();
-      void queryClient.invalidateQueries({ queryKey: CLE_LIENS });
-    },
-    onError: (error: Error) => message.error(error.message),
-  });
-
-  return { create, update, remove };
-}
-
 export function useModifierPreavisAlerte() {
   const queryClient = useQueryClient();
   return useMutation({
@@ -92,24 +35,6 @@ export function useModifierPreavisAlerte() {
       message.success("Préavis d'alerte enregistré.");
       void queryClient.invalidateQueries({ queryKey: CLE_PREAVIS });
       void queryClient.invalidateQueries({ queryKey: ['ged-echeancier-indicateurs'] });
-    },
-    onError: (error: Error) => message.error(error.message),
-  });
-}
-
-export function useParametrerDossier() {
-  const queryClient = useQueryClient();
-  const invaliderEcheancier = useInvaliderEcheancier();
-  return useMutation({
-    mutationFn: ({ dossierId, categorieIds, parDefautId }: { dossierId: string; categorieIds: string[]; parDefautId: string | null }) =>
-      parametrerDossier(dossierId, categorieIds, parDefautId),
-    onSuccess: (resultat) => {
-      const n = resultat.documents_mis_a_jour;
-      message.success(
-        n > 0 ? `Rubrique paramétrée — ${n} document(s) existant(s) ont reçu la catégorie par défaut.` : 'Rubrique paramétrée.',
-      );
-      void queryClient.invalidateQueries({ queryKey: CLE_LIENS });
-      invaliderEcheancier();
     },
     onError: (error: Error) => message.error(error.message),
   });
@@ -155,10 +80,10 @@ export function useActionsEcheancier() {
     onError: (error: Error) => message.error(error.message),
   });
 
-  const finValidite = useMutation({
-    mutationFn: ({ id, date }: { id: string; date: string | null }) => definirFinValidite(id, date),
+  const dateDepart = useMutation({
+    mutationFn: ({ id, date }: { id: string; date: string | null }) => definirDateDepart(id, date),
     onSuccess: (d) => {
-      message.success('Date de fin de validité enregistrée.');
+      message.success('Date de départ enregistrée : échéances recalculées.');
       apresDocument(d.id);
     },
     onError: (error: Error) => message.error(error.message),
@@ -175,5 +100,5 @@ export function useActionsEcheancier() {
     onError: (error: Error) => message.error(error.message),
   });
 
-  return { geler, statut, finValidite, alertes };
+  return { geler, statut, dateDepart, alertes };
 }

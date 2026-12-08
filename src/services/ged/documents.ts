@@ -99,8 +99,6 @@ export interface ClasserDocumentPayload {
   p_dossier_id?: string | null;
   p_mots_cles?: string[] | null;
   p_date_document?: string | null;
-  // Catégorie du tableau de gestion ; null/absent = catégorie par défaut de la rubrique.
-  p_categorie_conservation_id?: string | null;
 }
 
 // Classement définitif par l'archiviste (étape "Classement documentaire") :
@@ -113,7 +111,6 @@ export async function classerDocument(payload: ClasserDocumentPayload): Promise<
     dossierId: payload.p_dossier_id ?? undefined,
     motsCles: payload.p_mots_cles ?? undefined,
     dateDocument: payload.p_date_document ?? undefined,
-    categorieConservationId: payload.p_categorie_conservation_id ?? undefined,
   });
   return toSnakeCase<Document>(data);
 }

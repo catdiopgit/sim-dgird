@@ -9,7 +9,10 @@ import {
   modifierVersement,
   soumettreVersement,
   annulerVersement,
-  classerVersement,
+  archiverVersement,
+  codeProposeVersement,
+  historiqueVersement,
+  renvoyerVersement,
   listDoublonsVersement,
   retirerDocumentVersement,
   type CreerVersementPayload,
@@ -77,6 +80,7 @@ export function useSoumettreVersement(versementId: string | undefined) {
       void queryClient.invalidateQueries({ queryKey: ['ged-versements'] });
       void queryClient.invalidateQueries({ queryKey: ['ged-brouillons'] });
       void queryClient.invalidateQueries({ queryKey: ['ged-bannette'] });
+      void queryClient.invalidateQueries({ queryKey: ['ged-versement-historique', versementId] });
     },
     onError: (error: Error) => message.error(error.message),
   });
@@ -117,21 +121,57 @@ export function useDoublonsVersement(versementId: string | undefined, actif = tr
   });
 }
 
-export function useClasserVersement(versementId: string | undefined) {
+// Refonte GED, lot 3 : traitement par l'archiviste.
+function useApresTraitement(versementId: string | undefined) {
   const queryClient = useQueryClient();
+  return () => {
+    for (const cle of ['ged-versements', 'ged-brouillons', 'ged-bannette', 'ged-echeancier', 'ged-echeancier-indicateurs', 'ged-dossiers']) {
+      void queryClient.invalidateQueries({ queryKey: [cle] });
+    }
+    void queryClient.invalidateQueries({ queryKey: ['ged-versement', versementId] });
+    void queryClient.invalidateQueries({ queryKey: ['ged-documents-versement', versementId] });
+    void queryClient.invalidateQueries({ queryKey: ['ged-versement-historique', versementId] });
+  };
+}
+
+export function useArchiverVersement(versementId: string | undefined) {
+  const apres = useApresTraitement(versementId);
   return useMutation({
-    mutationFn: (payload: { codeArchivage: string; dossierParentId: string; categorieConservationId?: string | null }) =>
-      classerVersement(versementId!, payload),
-    onSuccess: () => {
-      message.success('Versement classé : ses documents sont rangés dans son dossier.');
-      void queryClient.invalidateQueries({ queryKey: ['ged-versement', versementId] });
-      void queryClient.invalidateQueries({ queryKey: ['ged-documents-versement', versementId] });
-      void queryClient.invalidateQueries({ queryKey: ['ged-dossiers'] });
-      void queryClient.invalidateQueries({ queryKey: ['ged-workflow-transitions', versementId] });
-      void queryClient.invalidateQueries({ queryKey: ['ged-echeancier'] });
-      void queryClient.invalidateQueries({ queryKey: ['ged-echeancier-indicateurs'] });
+    mutationFn: (payload: { rubriqueId: string; codeArchivage: string }) => archiverVersement(versementId!, payload),
+    onSuccess: (v) => {
+      message.success(`Versement archivé sous le code ${v.code_archivage}.`);
+      apres();
     },
     onError: (error: Error) => message.error(error.message),
+  });
+}
+
+export function useRenvoyerVersement(versementId: string | undefined) {
+  const apres = useApresTraitement(versementId);
+  return useMutation({
+    mutationFn: (motif: string) => renvoyerVersement(versementId!, motif),
+    onSuccess: () => {
+      message.success('Versement renvoyé au déposant pour correction.');
+      apres();
+    },
+    onError: (error: Error) => message.error(error.message),
+  });
+}
+
+export function useCodeProposeVersement(versementId: string | undefined, rubriqueId: string | null, actif: boolean) {
+  return useQuery({
+    queryKey: ['ged-versement-code-propose', versementId, rubriqueId],
+    queryFn: () => codeProposeVersement(versementId!, rubriqueId),
+    enabled: Boolean(versementId) && Boolean(rubriqueId) && actif,
+    staleTime: 0,
+  });
+}
+
+export function useHistoriqueVersement(versementId: string | undefined) {
+  return useQuery({
+    queryKey: ['ged-versement-historique', versementId],
+    queryFn: () => historiqueVersement(versementId!),
+    enabled: Boolean(versementId),
   });
 }
 

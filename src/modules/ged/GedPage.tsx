@@ -23,10 +23,8 @@ const VUES: { cle: Vue; libelle: string }[] = [
 ];
 const TAILLE_PAGE = 20;
 
-// Le plan de classement (arbre des dossiers) n'est plus affiché ici : il se
-// gère dans Administration > Paramétrage > Plan de classement, et se choisit
-// document par document pendant le Classement (ClassementPanel) — pas besoin
-// de le dupliquer sur la liste des versements.
+// Liste des versements. Refonte GED, lot 3 : « À traiter » regroupe les
+// versements soumis (archiviste) et ceux renvoyés pour correction (déposant).
 export function GedPage() {
   const navigate = useNavigate();
   const { profile, can, canEtendu } = useProfile();
@@ -179,7 +177,7 @@ export function GedPage() {
                       titre={recherche ? 'Aucun versement ne correspond' : 'Aucun versement'}
                       description={
                         vue === 'a_traiter'
-                          ? "Aucun versement n'attend d'action de votre part."
+                          ? "Aucun versement à archiver ni à corriger."
                           : vue === 'brouillons'
                             ? 'Vos versements non soumis apparaîtront ici.'
                             : undefined

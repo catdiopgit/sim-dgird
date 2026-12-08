@@ -7,10 +7,12 @@ import { useEnteteDocument } from '../../hooks/administration/useEnteteDocument'
 import { useOrganisation } from '../../hooks/administration/useOrganisation';
 import { useDossiers } from '../../hooks/ged/useDossiers';
 import type { Document } from '../../services/ged/documents';
-import type { GedVersement } from '../../services/ged/versements';
+import { etatVersement, type EtatVersement, type GedVersement } from '../../services/ged/versements';
 import type { ElementVerse } from '../../services/ged/versementsAuto';
 import { imprimerZone } from '../../utils/imprimer';
 import { EnteteDocumentImprime } from '../courrier/EnteteDocumentImprime';
+
+const LIBELLES_ETAT: Record<EtatVersement, string> = { brouillon: 'Brouillon', renvoye: 'À corriger', soumis: 'Soumis', archive: 'Archivé' };
 
 interface Props {
   open: boolean;
@@ -62,9 +64,9 @@ export function BordereauVersementModal({ open, onClose, organisationId, verseme
                 <tbody>
                   <tr>
                     <th style={libelle}>Code d'archivage</th>
-                    <td style={{ ...cellule, fontWeight: 700 }}>{versement.code_archivage || 'Attribué au classement'}</td>
-                    <th style={libelle}>Étape</th>
-                    <td style={cellule}>{versement.brouillon ? 'Brouillon' : (versement.etape_libelle ?? '—')}</td>
+                    <td style={{ ...cellule, fontWeight: 700 }}>{versement.code_archivage || 'Attribué à l’archivage'}</td>
+                    <th style={libelle}>État</th>
+                    <td style={cellule}>{LIBELLES_ETAT[etatVersement(versement)]}</td>
                   </tr>
                   <tr>
                     <th style={libelle}>Objet</th>

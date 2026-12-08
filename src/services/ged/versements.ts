@@ -84,15 +84,37 @@ export async function listDoublonsVersement(versementId: string): Promise<Record
   return api.get<Record<string, DoublonDocument[]>>(`/ged/versements/${versementId}/doublons`);
 }
 
-// v8.6.4 : classement du versement par l'archiviste — code d'archivage saisi
-// + emplacement dans le plan ; le serveur crée le dossier du versement et y
-// range tous ses documents.
-export async function classerVersement(
-  versementId: string,
-  payload: { codeArchivage: string; dossierParentId: string; categorieConservationId?: string | null },
-): Promise<GedVersement> {
-  const data = await api.post<unknown>(`/ged/versements/${versementId}/classer`, payload);
-  return toSnakeCase<GedVersement>(data);
+// Refonte GED, lot 3 : circuit court. L'archiviste archive (rubrique + code
+// d'archivage proposé, modifiable) ou renvoie pour correction (motif).
+export type EtatVersement = 'brouillon' | 'renvoye' | 'soumis' | 'archive';
+
+export function etatVersement(v: Pick<GedVersement, 'brouillon' | 'etape_code' | 'renvoi_motif'>): EtatVersement {
+  if (v.brouillon) return v.renvoi_motif ? 'renvoye' : 'brouillon';
+  return v.etape_code === 'archivage' ? 'archive' : 'soumis';
+}
+
+export async function archiverVersement(versementId: string, payload: { rubriqueId: string; codeArchivage: string }): Promise<GedVersement> {
+  return toSnakeCase<GedVersement>(await api.post<unknown>(`/ged/versements/${versementId}/archiver`, payload));
+}
+
+export async function renvoyerVersement(versementId: string, motif: string): Promise<GedVersement> {
+  return toSnakeCase<GedVersement>(await api.post<unknown>(`/ged/versements/${versementId}/renvoyer`, { motif }));
+}
+
+export async function codeProposeVersement(versementId: string, rubriqueId: string | null): Promise<{ code: string | null }> {
+  return api.get<{ code: string | null }>(`/ged/versements/${versementId}/code-propose`, rubriqueId ? { rubriqueId } : undefined);
+}
+
+export interface EntreeHistoriqueVersement {
+  date: string;
+  action: string;
+  libelle: string;
+  commentaire: string | null;
+  auteur: string | null;
+}
+
+export async function historiqueVersement(versementId: string): Promise<EntreeHistoriqueVersement[]> {
+  return api.get<EntreeHistoriqueVersement[]>(`/ged/versements/${versementId}/historique`);
 }
 
 // v8.6.11 : direction versante proposée (direction de l'agent) et, pour

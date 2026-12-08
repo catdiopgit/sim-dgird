@@ -4,9 +4,19 @@ import { DataSource, EntityManager, IsNull, Repository } from 'typeorm';
 import type { AuthenticatedUser } from '../auth/strategies/jwt.strategy';
 import { GedDossier } from './entities/ged-dossier.entity';
 import { GedAccesService } from './ged-acces.service';
-import { PLAN_CLASSEMENT_DR, type NoeudPlan } from './plan-classement-dr';
+import { POINTS_DEPART, SORTS_FINAUX_PLAN, type PointDepart, type SortFinalPlan } from './entities/ged-dossier.entity';
+import type { RegleTroisAges } from './ged-plan.service';
 
-export interface CreerDossierData {
+// Champs du tableau de gestion portés par une rubrique (refonte GED, lot 1).
+export interface DonneesTableauGestion {
+  exemples?: string | null;
+  serviceProducteur?: string | null;
+  observations?: string | null;
+  // null = pas de règle propre (la rubrique hérite de son parent).
+  regle?: RegleTroisAges | null;
+}
+
+export interface CreerDossierData extends DonneesTableauGestion {
   code: string;
   libelle: string;
   entiteId?: string | null;
@@ -18,7 +28,7 @@ export interface CreerDossierData {
   ordre?: number | null;
 }
 
-export interface ModifierDossierData {
+export interface ModifierDossierData extends DonneesTableauGestion {
   code?: string;
   libelle?: string;
   description?: string | null;
@@ -51,6 +61,13 @@ export interface DossierPlan {
   nbDocuments: number;
   verrouille: boolean;
   entitesProductrices: string[];
+  exemples: string | null;
+  serviceProducteur: string | null;
+  ageCourant: number | null;
+  ageIntermediaire: number | null;
+  pointDepart: PointDepart | null;
+  sortFinal: SortFinalPlan | null;
+  observations: string | null;
 }
 
 // v8.6 — plan de classement modifiable par l'archiviste :
@@ -60,7 +77,8 @@ export interface DossierPlan {
 //    désactivé : il disparaît des choix de classement, ses documents restent) ;
 //  - intitulé, description, ordre d'affichage et sous-dossiers restent libres ;
 //  - entités productrices par série / dossier ;
-//  - import initial du plan de la Direction des Routes.
+//  - refonte GED, lot 1 : règle des trois âges sur chaque rubrique (l'import
+//    et l'export Excel du plan sont dans GedPlanService).
 @Injectable()
 export class GedDossiersService {
   constructor(
@@ -112,6 +130,13 @@ export class GedDossiersService {
       nbDocuments: r.nb_documents as number,
       verrouille: r.verrouille as boolean,
       entitesProductrices: (r.entites_productrices as string[]) ?? [],
+      exemples: (r.exemples as string | null) ?? null,
+      serviceProducteur: (r.service_producteur as string | null) ?? null,
+      ageCourant: (r.age_courant as number | null) ?? null,
+      ageIntermediaire: (r.age_intermediaire as number | null) ?? null,
+      pointDepart: (r.point_depart as PointDepart | null) ?? null,
+      sortFinal: (r.sort_final as SortFinalPlan | null) ?? null,
+      observations: (r.observations as string | null) ?? null,
     }));
   }
 
@@ -139,6 +164,38 @@ export class GedDossiersService {
       [id],
     );
     return rows.length > 0;
+  }
+
+  // Champs du tableau de gestion à écrire (seuls ceux fournis).
+  private champsTableauGestion(data: DonneesTableauGestion): Partial<GedDossier> {
+    const champs: Partial<GedDossier> = {};
+    const t = (v: string | null | undefined) => (v === null || v === undefined ? null : v.trim() || null);
+    if (data.exemples !== undefined) champs.exemples = t(data.exemples);
+    if (data.serviceProducteur !== undefined) champs.serviceProducteur = t(data.serviceProducteur);
+    if (data.observations !== undefined) champs.observations = t(data.observations);
+    if (data.regle !== undefined) {
+      const r = data.regle;
+      if (r === null) {
+        Object.assign(champs, { ageCourant: null, ageIntermediaire: null, pointDepart: null, sortFinal: null });
+      } else {
+        const duree = (x: unknown) => Number.isInteger(x) && (x as number) >= 0 && (x as number) <= 100;
+        if (!duree(r.ageCourant) || !duree(r.ageIntermediaire)) {
+          throw new BadRequestException("Les âges sont des nombres entiers d'années entre 0 et 100");
+        }
+        if (!POINTS_DEPART.includes(r.pointDepart)) throw new BadRequestException('Point de départ inconnu');
+        if (!SORTS_FINAUX_PLAN.includes(r.sortFinal)) throw new BadRequestException('Sort final inconnu (C, T ou D)');
+        if (r.ageCourant + r.ageIntermediaire === 0 && r.sortFinal !== 'C') {
+          throw new BadRequestException('Une règle de tri ou de destruction court au moins un an');
+        }
+        Object.assign(champs, {
+          ageCourant: r.ageCourant,
+          ageIntermediaire: r.ageIntermediaire,
+          pointDepart: r.pointDepart,
+          sortFinal: r.sortFinal,
+        });
+      }
+    }
+    return champs;
   }
 
   private nettoyerCode(code: string): string {
@@ -191,6 +248,7 @@ export class GedDossiersService {
         icone: data.icone ?? null,
         couleur: data.couleur ?? null,
         ordre,
+        ...this.champsTableauGestion(data),
         createdBy: user.id,
       } as Partial<GedDossier>),
     );
@@ -225,6 +283,7 @@ export class GedDossiersService {
     if (data.couleur !== undefined) changements.couleur = data.couleur;
     if (data.ordre !== undefined && data.ordre !== null) changements.ordre = data.ordre;
     if (data.actif !== undefined) changements.actif = data.actif;
+    Object.assign(changements, this.champsTableauGestion(data));
 
     const nouveauParent = data.parentDossierId ?? null;
     const deplacement = data.deplacer === true && nouveauParent !== dossier.parentDossierId;
@@ -301,32 +360,5 @@ export class GedDossiersService {
       }
     });
     return uniques;
-  }
-
-  // Import du plan de la Direction des Routes : uniquement sur un plan vide.
-  async importerPlanDirectionRoutes(user: AuthenticatedUser): Promise<{ nbDossiers: number }> {
-    await this.assertGestion(user);
-    const existants = await this.dossiers.count({ where: { organisationId: user.organisationId, supprimeLe: IsNull() } });
-    if (existants > 0) {
-      throw new BadRequestException('Le plan de classement contient déjà des dossiers : import impossible');
-    }
-    let nb = 0;
-    await this.dataSource.transaction(async (m) => {
-      const inserer = async (noeuds: NoeudPlan[], parentId: string | null) => {
-        for (const n of noeuds) {
-          const id: string = (
-            await m.query(
-              `insert into ged_dossiers (organisation_id, parent_dossier_id, code, libelle, ordre, created_by)
-               values ($1, $2, $3, $4, $5, $6) returning id`,
-              [user.organisationId, parentId, n.code, n.libelle, n.ordre, user.id],
-            )
-          )[0].id;
-          nb++;
-          if (n.enfants?.length) await inserer(n.enfants, id);
-        }
-      };
-      await inserer(PLAN_CLASSEMENT_DR, null);
-    });
-    return { nbDossiers: nb };
   }
 }

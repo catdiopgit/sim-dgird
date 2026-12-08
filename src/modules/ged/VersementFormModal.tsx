@@ -11,22 +11,15 @@ import { useCreerVersement, useOptionsCreationVersement } from '../../hooks/ged/
 import { ariaErreur } from '../../lib/form';
 import type { GedVersement } from '../../services/ged/versements';
 
-const aujourdhui = () => new Date().toISOString().slice(0, 10);
 
-// Dates extrêmes facultatives (v8.7.1) : plus ancien et plus récent document.
-const schema = z
-  .object({
-    objet: z.string().min(1, 'Requis'),
-    entiteId: z.string().optional(),
-    dossierCibleId: z.string().optional(),
-    description: z.string().optional(),
-    dateDebutExtreme: z.string().refine((d) => !d || d <= aujourdhui(), 'Pas de date future'),
-    dateFinExtreme: z.string().refine((d) => !d || d <= aujourdhui(), 'Pas de date future'),
-  })
-  .refine((v) => !v.dateDebutExtreme || !v.dateFinExtreme || v.dateFinExtreme >= v.dateDebutExtreme, {
-    message: 'La date de fin ne peut pas précéder la date de début',
-    path: ['dateFinExtreme'],
-  });
+// Refonte GED, lot 3 : les dates extrêmes ne se saisissent plus, elles se
+// calculent à partir des dates des documents.
+const schema = z.object({
+  objet: z.string().min(1, 'Requis'),
+  entiteId: z.string().optional(),
+  dossierCibleId: z.string().optional(),
+  description: z.string().optional(),
+});
 type FormValues = z.infer<typeof schema>;
 
 interface Props {
@@ -36,7 +29,7 @@ interface Props {
   onCree: (versement: GedVersement) => void;
 }
 
-const VIDE: FormValues = { objet: '', entiteId: '', dossierCibleId: '', description: '', dateDebutExtreme: '', dateFinExtreme: '' };
+const VIDE: FormValues = { objet: '', entiteId: '', dossierCibleId: '', description: '' };
 
 // Première étape du dépôt (GED V2) : constituer le brouillon (objet du lot,
 // direction versante, dossier de classement cible — un seul dossier par versement). Les
@@ -69,8 +62,6 @@ export function VersementFormModal({ open, organisationId, onClose, onCree }: Pr
         p_entite_id: options?.archiviste ? values.entiteId || null : null,
         p_dossier_cible_id: values.dossierCibleId || null,
         p_description: values.description || null,
-        p_date_debut_extreme: values.dateDebutExtreme || null,
-        p_date_fin_extreme: values.dateFinExtreme || null,
       },
       { onSuccess: (versement) => onCree(versement) },
     );
@@ -89,24 +80,6 @@ export function VersementFormModal({ open, organisationId, onClose, onCree }: Pr
       <Champ label="Objet du versement" htmlFor="versement-objet" requis erreur={errors.objet?.message}>
         <Input autoFocus placeholder="Ex. Rapports de recettes — 3e trimestre 2026" {...ariaErreur('versement-objet', errors.objet)} {...register('objet')} />
       </Champ>
-      <div className="grid gap-4 sm:grid-cols-2">
-        <Champ
-          label="Date de début extrême"
-          htmlFor="versement-debut"
-                    aide="Date du document le plus ancien."
-          erreur={errors.dateDebutExtreme?.message}
-        >
-          <Input id="versement-debut" type="date" max={aujourdhui()} {...register('dateDebutExtreme')} />
-        </Champ>
-        <Champ
-          label="Date de fin extrême"
-          htmlFor="versement-fin"
-                    aide="Date du document le plus récent."
-          erreur={errors.dateFinExtreme?.message}
-        >
-          <Input id="versement-fin" type="date" max={aujourdhui()} {...register('dateFinExtreme')} />
-        </Champ>
-      </div>
       {options?.archiviste ? (
         <Champ
           label="Direction versante"

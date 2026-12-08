@@ -17,7 +17,6 @@ class ClasserDocumentDto implements ClasserDocumentData {
   @IsOptional() @IsUUID() dossierId?: string | null;
   @IsOptional() @IsArray() @IsString({ each: true }) motsCles?: string[];
   @IsOptional() @IsDateString() dateDocument?: string;
-  @IsOptional() @IsUUID() categorieConservationId?: string | null;
 }
 
 @Controller('ged')

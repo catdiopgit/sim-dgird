@@ -11,9 +11,8 @@ import { ReglesNumerotationManager } from './ReglesNumerotationManager';
 import { SmtpParametresManager } from './SmtpParametresManager';
 import { TypesMarcheManager } from '../../marches/administration/TypesMarcheManager';
 import { useAccesAdministration } from '../../../hooks/administration/useAccesAdministration';
-import { TableauGestionManager } from '../../ged/conservation/TableauGestionManager';
 
-type SousSection = 'listes' | 'numerotation' | 'parametres' | 'courrier' | 'entete' | 'smtp' | 'plan-classement' | 'tableau-gestion' | 'marches';
+type SousSection = 'listes' | 'numerotation' | 'parametres' | 'courrier' | 'entete' | 'smtp' | 'plan-classement' | 'marches';
 
 export function ParametrageTab() {
   const { profile, can } = useProfile();
@@ -47,10 +46,7 @@ export function ParametrageTab() {
         ] as const)
       : []),
     ...(peutGererPlanClassement
-      ? [
-          { cle: 'plan-classement' as const, libelle: 'Plan de classement' },
-          { cle: 'tableau-gestion' as const, libelle: 'Tableau de gestion' },
-        ]
+      ? [{ cle: 'plan-classement' as const, libelle: 'Plan de classement' }]
       : []),
     ...(peutGererMarches || general ? [{ cle: 'marches' as const, libelle: 'Marchés' }] : []),
   ];
@@ -89,7 +85,6 @@ export function ParametrageTab() {
         {actif === 'plan-classement' && peutGererPlanClassement && (
           <PlanClassementManager organisationId={organisationId} peutModifier={peutGererPlanClassement} />
         )}
-        {actif === 'tableau-gestion' && peutGererPlanClassement && <TableauGestionManager peutModifier={peutGererPlanClassement} />}
         {actif === 'marches' && <TypesMarcheManager organisationId={organisationId} peutModifier={peutGererMarches} />}
       </div>
     </div>

@@ -5,14 +5,15 @@ import { Encart } from '../../../components/ui/encart';
 import { Input, Textarea } from '../../../components/ui/input';
 import { useActionsEcheancier } from '../../../hooks/ged/useConservation';
 import type { LigneEcheancier, StatutConservation } from '../../../services/ged/conservation';
-import { DESCRIPTIONS_SORT } from './format';
+import { LIBELLES_POINT_DEPART } from '../../../services/ged/dossiers';
+import { DESCRIPTIONS_SORT, LIBELLES_DATE_DEPART } from './format';
 
 export type ActionConservation =
   | { type: 'statut'; statut: Exclude<StatutConservation, 'actif'> }
   | { type: 'reactiver' }
   | { type: 'geler' }
   | { type: 'degeler' }
-  | { type: 'fin-validite' };
+  | { type: 'date-depart' };
 
 const TITRES: Record<string, string> = {
   verse: 'Marquer comme versé',
@@ -21,7 +22,7 @@ const TITRES: Record<string, string> = {
   reactiver: 'Remettre le document en conservation active',
   geler: 'Geler le document',
   degeler: 'Lever le gel',
-  'fin-validite': 'Date de fin de validité',
+  'date-depart': 'Date de départ de la conservation',
 };
 
 interface Props {
@@ -33,19 +34,19 @@ interface Props {
 // Enregistre une décision de l'archiviste sur un document de l'échéancier.
 // Aucun circuit de visa : le SIM trace la décision prise (bordereau visé hors SIM).
 export function ActionConservationDialog({ document, action, onClose }: Props) {
-  const { geler, statut, finValidite } = useActionsEcheancier();
+  const { geler, statut, dateDepart } = useActionsEcheancier();
   const [texte, setTexte] = useState('');
   const [date, setDate] = useState('');
 
   useEffect(() => {
     if (!action) return;
     setTexte('');
-    setDate(document?.date_fin_validite ?? '');
+    setDate((action.type === 'date-depart' ? document?.date_depart_saisie : null) ?? '');
   }, [action, document]);
 
   if (!document || !action) return null;
   const cle = action.type === 'statut' ? action.statut : action.type;
-  const enCours = geler.isPending || statut.isPending || finValidite.isPending;
+  const enCours = geler.isPending || statut.isPending || dateDepart.isPending;
   const motifRequis = action.type === 'geler';
 
   const valider = () => {
@@ -63,8 +64,8 @@ export function ActionConservationDialog({ document, action, onClose }: Props) {
       case 'degeler':
         geler.mutate({ id: document.id, gel: false }, opts);
         break;
-      case 'fin-validite':
-        finValidite.mutate({ id: document.id, date: date || null }, opts);
+      case 'date-depart':
+        dateDepart.mutate({ id: document.id, date: date || null }, opts);
         break;
     }
   };
@@ -76,7 +77,8 @@ export function ActionConservationDialog({ document, action, onClose }: Props) {
       titre={TITRES[cle]}
       description={document.titre}
       enCours={enCours}
-      validerDesactive={(motifRequis && !texte.trim()) || (action.type === 'fin-validite' && !date && !document.date_fin_validite)}
+      validerDesactive={(motifRequis && !texte.trim()) ||
+        (action.type === 'date-depart' && !date && !document.date_depart_saisie)}
       variante={cle === 'detruit' ? 'destructive' : 'default'}
       libelleValider={cle === 'detruit' ? 'Confirmer la destruction' : 'Enregistrer'}
       onSubmit={(e) => {
@@ -87,7 +89,7 @@ export function ActionConservationDialog({ document, action, onClose }: Props) {
       {action.type === 'statut' && document.sort_final && (
         <Encart variante={action.statut === 'detruit' ? 'attention' : 'info'}>
           Sort final prévu : <strong>{DESCRIPTIONS_SORT[document.sort_final]}</strong>.
-          {document.categorie_observations && <> Observation : {document.categorie_observations}</>}
+          {document.regle_source_code && <> Règle de la rubrique {document.regle_source_code}.</>}
           {action.statut === 'detruit' && <> La destruction ne doit être enregistrée qu'une fois le bordereau d'élimination visé.</>}
         </Encart>
       )}
@@ -110,13 +112,13 @@ export function ActionConservationDialog({ document, action, onClose }: Props) {
       {action.type === 'reactiver' && (
         <p className="text-[13px]">Le document redevient actif : il réapparaîtra dans l'échéancier selon sa date d'échéance.</p>
       )}
-      {action.type === 'fin-validite' && (
+      {action.type === 'date-depart' && document.point_depart && (
         <Champ
-          label="Fin de validité"
-          htmlFor="conservation-fin-validite"
-          aide="Date à laquelle le document cesse d'être valide (abrogation, remplacement, mise hors service…). Elle devient son échéance."
+          label={LIBELLES_DATE_DEPART[document.point_depart] ?? 'Date de départ'}
+          htmlFor="conservation-date-depart"
+          aide={`Point de départ de la règle${document.regle_source_code ? ` ${document.regle_source_code}` : ''} : ${LIBELLES_POINT_DEPART[document.point_depart].toLowerCase()}. La fin de l'âge courant et l'échéance du sort final en découlent.`}
         >
-          <Input id="conservation-fin-validite" type="date" value={date} onChange={(e) => setDate(e.target.value)} autoFocus />
+          <Input id="conservation-date-depart" type="date" value={date} onChange={(e) => setDate(e.target.value)} autoFocus />
         </Champ>
       )}
     </FormDialog>

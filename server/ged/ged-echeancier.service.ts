@@ -7,13 +7,12 @@ import { NotificationsService } from '../notifications/notifications.service';
 import { Document, type StatutConservation } from './entities/document.entity';
 import { GedConservationService } from './ged-conservation.service';
 
-export type OngletEcheancier = 'echus' | 'a_echoir' | 'validite' | 'sans_categorie' | 'geles' | 'traites' | 'tous';
+export type OngletEcheancier = 'echus' | 'a_echoir' | 'intermediaire' | 'a_renseigner' | 'sans_regle' | 'geles' | 'traites' | 'tous';
 
 export interface FiltresEcheancier {
   onglet?: OngletEcheancier;
   horizonMois?: number;
   sortFinal?: string;
-  categorieId?: string;
   dossierId?: string;
   recherche?: string;
 }
@@ -23,19 +22,20 @@ export interface LigneEcheancier {
   titre: string;
   date_document: string;
   date_echeance_dua: string | null;
-  date_fin_validite: string | null;
-  dua_type: string | null;
-  dua_annees: number | null;
+  date_depart_saisie: string | null;
+  date_fin_age_courant: string | null;
+  point_depart: string | null;
+  age_courant: number | null;
+  age_intermediaire: number | null;
+  regle_source_id: string | null;
+  regle_source_code: string | null;
+  regle_source_libelle: string | null;
   sort_final: string | null;
   statut_conservation: StatutConservation;
   statut_conservation_le: string | null;
   commentaire_conservation: string | null;
   gel: boolean;
   motif_gel: string | null;
-  categorie_id: string | null;
-  categorie_code: string | null;
-  categorie_libelle: string | null;
-  categorie_observations: string | null;
   dossier_id: string | null;
   dossier_code: string | null;
   dossier_libelle: string | null;
@@ -46,8 +46,9 @@ export interface IndicateursEcheancier {
   a_echoir_3: number;
   a_echoir_6: number;
   a_echoir_12: number;
-  validite: number;
-  sans_categorie: number;
+  intermediaire: number;
+  a_renseigner: number;
+  sans_regle: number;
   geles: number;
   preavis_mois: number;
 }
@@ -57,7 +58,22 @@ const LIMITE_LIGNES = 1000;
 // Périmètre commun : documents GED classés (dossier posé), non supprimés.
 const PERIMETRE = `d.organisation_id = $1 and d.supprime_le is null and d.dossier_id is not null`;
 
-// Échéancier des DUA (tableau de gestion) et alertes à l'archiviste. Réservé
+// Points de départ qui demandent une date saisie sur le document.
+export const POINTS_DEPART_SAISIS = ['cloture', 'fin_validite', 'depart_agent'];
+
+// Échéance en attente d'une date : règle du plan dont le point de départ est
+// un événement non encore daté.
+const A_RENSEIGNER = `d.statut_conservation = 'actif' and d.regle_source_id is not null
+  and d.point_depart in ('cloture', 'fin_validite', 'depart_agent') and d.date_depart_saisie is null`;
+
+// Rubrique sans règle des trois âges (ni elle ni ses parents) : pas d'échéance.
+const SANS_REGLE = `d.statut_conservation = 'actif' and d.regle_source_id is null`;
+
+// En âge intermédiaire : âge courant écoulé, échéance du sort final à venir.
+const INTERMEDIAIRE = `d.statut_conservation = 'actif' and d.date_fin_age_courant <= current_date
+  and (d.date_echeance_dua is null or d.date_echeance_dua > current_date)`;
+
+// Échéancier (règles des trois âges du plan) et alertes à l'archiviste. Réservé
 // à la permission ged/archiver (contrôleur). Aucun circuit de visa ici : les
 // statuts versé/trié/détruit enregistrent une décision prise hors du SIM.
 @Injectable()
@@ -84,8 +100,9 @@ export class GedEcheancierService {
                             and d.date_echeance_dua <= current_date + interval '6 months') as a_echoir_6,
          count(*) filter (where d.statut_conservation = 'actif' and not d.gel and d.date_echeance_dua > current_date
                             and d.date_echeance_dua <= current_date + interval '12 months') as a_echoir_12,
-         count(*) filter (where d.statut_conservation = 'actif' and d.dua_type = 'validite' and d.date_fin_validite is null) as validite,
-         count(*) filter (where d.statut_conservation = 'actif' and d.categorie_conservation_id is null) as sans_categorie,
+         count(*) filter (where ${INTERMEDIAIRE}) as intermediaire,
+         count(*) filter (where ${A_RENSEIGNER}) as a_renseigner,
+         count(*) filter (where ${SANS_REGLE}) as sans_regle,
          count(*) filter (where d.statut_conservation = 'actif' and d.gel) as geles
        from documents d
        where ${PERIMETRE}`,
@@ -97,8 +114,9 @@ export class GedEcheancierService {
       a_echoir_3: Number(r.a_echoir_3 ?? 0),
       a_echoir_6: Number(r.a_echoir_6 ?? 0),
       a_echoir_12: Number(r.a_echoir_12 ?? 0),
-      validite: Number(r.validite ?? 0),
-      sans_categorie: Number(r.sans_categorie ?? 0),
+      intermediaire: Number(r.intermediaire ?? 0),
+      a_renseigner: Number(r.a_renseigner ?? 0),
+      sans_regle: Number(r.sans_regle ?? 0),
       geles: Number(r.geles ?? 0),
       preavis_mois: preavis,
     };
@@ -124,11 +142,14 @@ export class GedEcheancierService {
         );
         break;
       }
-      case 'validite':
-        conditions.push(`d.statut_conservation = 'actif' and d.dua_type = 'validite' and d.date_fin_validite is null`);
+      case 'intermediaire':
+        conditions.push(INTERMEDIAIRE);
         break;
-      case 'sans_categorie':
-        conditions.push(`d.statut_conservation = 'actif' and d.categorie_conservation_id is null`);
+      case 'a_renseigner':
+        conditions.push(A_RENSEIGNER);
+        break;
+      case 'sans_regle':
+        conditions.push(SANS_REGLE);
         break;
       case 'geles':
         conditions.push(`d.statut_conservation = 'actif' and d.gel`);
@@ -143,7 +164,6 @@ export class GedEcheancierService {
     }
 
     if (filtres.sortFinal) conditions.push(`d.sort_final = ${p(filtres.sortFinal)}`);
-    if (filtres.categorieId) conditions.push(`d.categorie_conservation_id = ${p(filtres.categorieId)}::uuid`);
     if (filtres.dossierId) {
       conditions.push(
         `d.dossier_id in (
@@ -156,18 +176,23 @@ export class GedEcheancierService {
     }
     if (filtres.recherche?.trim()) conditions.push(`d.titre ilike ${p(`%${filtres.recherche.trim()}%`)}`);
 
-    const tri = filtres.onglet === 'traites' ? 'd.statut_conservation_le desc nulls last' : 'd.date_echeance_dua asc nulls last, d.titre';
+    const tri =
+      filtres.onglet === 'traites'
+        ? 'd.statut_conservation_le desc nulls last'
+        : filtres.onglet === 'a_renseigner' || filtres.onglet === 'sans_regle'
+          ? 'd.date_document asc, d.titre'
+          : 'd.date_echeance_dua asc nulls last, d.titre';
 
     return this.dataSource.query(
-      `select d.id, d.titre, d.date_document::text, d.date_echeance_dua::text, d.date_fin_validite::text,
-              d.dua_type, d.dua_annees, d.sort_final, d.statut_conservation, d.statut_conservation_le,
+      `select d.id, d.titre, d.date_document::text, d.date_echeance_dua::text,
+              d.date_depart_saisie::text, d.date_fin_age_courant::text, d.point_depart, d.age_courant, d.age_intermediaire,
+              r.id as regle_source_id, r.code as regle_source_code, r.libelle as regle_source_libelle,
+              d.sort_final, d.statut_conservation, d.statut_conservation_le,
               d.commentaire_conservation, d.gel, d.motif_gel,
-              c.id as categorie_id, c.code as categorie_code, c.libelle as categorie_libelle,
-              c.observations as categorie_observations,
               g.id as dossier_id, g.code as dossier_code, g.libelle as dossier_libelle
        from documents d
-       left join ged_categories_conservation c on c.id = d.categorie_conservation_id
        left join ged_dossiers g on g.id = d.dossier_id
+       left join ged_dossiers r on r.id = d.regle_source_id
        where ${conditions.join(' and ')}
        order by ${tri}
        limit ${LIMITE_LIGNES}`,
@@ -223,12 +248,18 @@ export class GedEcheancierService {
     return this.trouver(id, user);
   }
 
-  async definirFinValidite(id: string, date: string | null, user: AuthenticatedUser): Promise<Document> {
+  // Date de l'événement qui sert de point de départ à la règle du plan
+  // (clôture, fin de validité, départ de l'agent). Le trigger recalcule les
+  // échéances.
+  async definirDateDepart(id: string, date: string | null, user: AuthenticatedUser): Promise<Document> {
     const document = await this.trouver(id, user);
-    if (document.duaType !== 'validite') {
-      throw new BadRequestException("La date de fin de validité ne concerne que les catégories « Validité »");
+    if (document.statutConservation !== 'actif') {
+      throw new BadRequestException('Sort final déjà appliqué : les échéances de ce document sont figées');
     }
-    await this.documents.update(id, { dateFinValidite: date, alertePreavisLe: null, alerteEchueLe: null });
+    if (!document.pointDepart || !POINTS_DEPART_SAISIS.includes(document.pointDepart)) {
+      throw new BadRequestException("La règle de ce document part d'une date connue : aucune date de départ à saisir");
+    }
+    await this.documents.update(id, { dateDepartSaisie: date });
     return this.trouver(id, user);
   }
 

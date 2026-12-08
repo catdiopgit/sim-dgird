@@ -12,8 +12,8 @@ import {
   FolderTree,
   Lock,
   Pencil,
-  TableProperties,
   Trash2,
+  Upload,
 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { ConfirmDialog } from '../../../components/form/confirm-dialog';
@@ -32,18 +32,21 @@ import {
 import { Encart } from '../../../components/ui/encart';
 import { EnTeteSection, EtatVide } from '../../../components/ui/page-header';
 import { Skeleton } from '../../../components/ui/skeleton';
+import { TabBar } from '../../../components/ui/tab-bar';
+import { useProfile } from '../../../hooks/useProfile';
+import { ImportPlanModal } from '../../ged/plan/ImportPlanModal';
+import { BadgeSortPlan } from '../../ged/plan/BadgeSortPlan';
+import { construireResolveurRegles, resumeRegle } from '../../ged/plan/reglesPlan';
+import { TableauGestionPlan } from '../../ged/plan/TableauGestionPlan';
+import { exporterPlanExcel } from '../../../utils/ged/planExcel';
 import { useEntites } from '../../../hooks/administration/useEntites';
 import {
   useDossiers,
   useEntitesProductrices,
-  useImporterPlanDirectionRoutes,
   useModifierDossierGed,
   useSupprimerDossierGed,
 } from '../../../hooks/ged/useDossiers';
 import { message } from '../../../lib/notifications';
-import { useCategoriesConservation, useLiensDossierCategories } from '../../../hooks/ged/useConservation';
-import { DossierCategoriesModal } from '../../ged/conservation/DossierCategoriesModal';
-import { construireResolveurRubriques } from '../../ged/conservation/heritage';
 import { DossierFormModal } from '../../ged/DossierFormModal';
 import { comparerDossiers, modifierDossierGed, type GedDossier } from '../../../services/ged/dossiers';
 
@@ -84,17 +87,28 @@ export function PlanClassementManager({ organisationId, peutModifier }: Props) {
   const { data: entites } = useEntites(organisationId);
   const modifier = useModifierDossierGed(organisationId);
   const supprimer = useSupprimerDossierGed(organisationId);
-  const importer = useImporterPlanDirectionRoutes(organisationId);
   const [modalState, setModalState] = useState<ModalState>(null);
-  const { data: liens } = useLiensDossierCategories();
-  const { data: categories } = useCategoriesConservation();
-  const [dossierCategories, setDossierCategories] = useState<GedDossier | null>(null);
-  const resoudre = useMemo(() => construireResolveurRubriques(dossiers ?? [], liens ?? []), [dossiers, liens]);
-  const codeCategorie = useMemo(() => new Map((categories ?? []).map((c) => [c.id, c.code])), [categories]);
-  const libelleDossier = useMemo(() => new Map((dossiers ?? []).map((d) => [d.id, d.libelle])), [dossiers]);
   const [aSupprimer, setASupprimer] = useState<GedDossier | null>(null);
   const [producteurs, setProducteurs] = useState<GedDossier | null>(null);
   const [deplacement, setDeplacement] = useState(false);
+  const [vue, setVue] = useState<'arbre' | 'tableau'>('arbre');
+  const [importOuvert, setImportOuvert] = useState(false);
+  const [exportEnCours, setExportEnCours] = useState(false);
+  const { canEtendu } = useProfile();
+  // Refonte GED, lot 1 : import du plan réservé à l'administrateur.
+  const peutImporter = canEtendu('administration', 'modifier');
+  const resoudreRegle = useMemo(() => construireResolveurRegles(dossiers ?? []), [dossiers]);
+
+  const exporter = async () => {
+    setExportEnCours(true);
+    try {
+      await exporterPlanExcel(dossiers ?? [], `plan-classement-tableau-ages-${new Date().toISOString().slice(0, 10)}.xlsx`);
+    } catch (e) {
+      message.error((e as Error).message);
+    } finally {
+      setExportEnCours(false);
+    }
+  };
 
   const entiteParId = useMemo(() => new Map((entites ?? []).map((e) => [e.id, e.sigle || e.libelle])), [entites]);
 
@@ -161,7 +175,7 @@ export function PlanClassementManager({ organisationId, peutModifier }: Props) {
                   {producteursNoms.length === 1 ? producteursNoms[0] : `${producteursNoms.length} entités`}
                 </Badge>
               )}
-              <ResumeCategories parametrage={resoudre(d.id)} codeCategorie={codeCategorie} />
+              <ResumeRegle resolue={resoudreRegle(d.id)} />
               {d.actif === false && (
                 <Badge variant="warning" shape="pill" className="shrink-0">
                   Désactivé
@@ -199,10 +213,6 @@ export function PlanClassementManager({ organisationId, peutModifier }: Props) {
                   <Building2 />
                   Entités productrices…
                 </DropdownMenuItem>
-                <DropdownMenuItem onSelect={() => setDossierCategories(d)}>
-                  <TableProperties />
-                  Catégories du tableau de gestion…
-                </DropdownMenuItem>
                 <DropdownMenuSeparator />
                 <DropdownMenuItem onSelect={() => modifier.mutate({ p_dossier_id: d.id, p_actif: d.actif === false })}>
                   {d.actif === false ? <Eye /> : <EyeOff />}
@@ -225,7 +235,7 @@ export function PlanClassementManager({ organisationId, peutModifier }: Props) {
       });
     };
     return construireNoeuds(null);
-  }, [dossiers, enfantsParParent, entiteParId, peutModifier, deplacement, modifier, resoudre, codeCategorie]);
+  }, [dossiers, enfantsParParent, entiteParId, peutModifier, deplacement, modifier, resoudreRegle]);
 
   if (isLoading) return <Skeleton className="h-64 w-full" />;
 
@@ -236,12 +246,24 @@ export function PlanClassementManager({ organisationId, peutModifier }: Props) {
       <EnTeteSection
         titre="Plan de classement"
         actions={
-          peutModifier && (
-            <Button variant="outline" onClick={() => setModalState({ mode: 'creer', parentId: null, codePropose: '' })}>
-              <FolderPlus />
-              Ajouter une série
+          <div className="flex flex-wrap gap-2">
+            <Button variant="outline" onClick={() => void exporter()} disabled={exportEnCours || (dossiers ?? []).length === 0}>
+              <Download />
+              Exporter (Excel)
             </Button>
-          )
+            {peutImporter && (
+              <Button variant="outline" onClick={() => setImportOuvert(true)}>
+                <Upload />
+                Importer…
+              </Button>
+            )}
+            {peutModifier && (
+              <Button variant="outline" onClick={() => setModalState({ mode: 'creer', parentId: null, codePropose: '' })}>
+                <FolderPlus />
+                Ajouter une série
+              </Button>
+            )}
+          </div>
         }
       />
       <Encart className="mb-4 max-w-3xl">
@@ -250,28 +272,42 @@ export function PlanClassementManager({ organisationId, peutModifier }: Props) {
         parents sont <b>verrouillés</b> <Lock className="inline size-3.5 align-[-2px]" aria-hidden /> (ainsi que le
         déplacement et la suppression). L'intitulé, l'ordre et les sous-dossiers restent modifiables. Les{' '}
         <b>entités productrices</b> d'une série limitent le dépôt aux agents de ces entités.
-        Chaque rubrique porte les <b>catégories du tableau de gestion</b> (DUA et sort final) proposées au classement ; un
-        sous-dossier sans paramétrage propre hérite de celui de son parent.
+        Chaque rubrique porte sa <b>règle de conservation</b> (âge courant, âge intermédiaire, point de départ, sort
+        final) ; une rubrique sans règle propre hérite de celle de son parent. La vue « Tableau de gestion » les présente
+        toutes ; le plan s'exporte et se réimporte en Excel{peutImporter ? '' : " (import réservé à l'administrateur)"}.
       </Encart>
+
+      <div className="mb-4">
+        <TabBar
+          label="Vue du plan"
+          actif={vue}
+          onChange={setVue}
+          onglets={[
+            { cle: 'arbre', libelle: 'Arborescence' },
+            { cle: 'tableau', libelle: 'Tableau de gestion' },
+          ]}
+        />
+      </div>
 
       {vide ? (
         <div className="rounded-lg border border-dashed border-border">
           <EtatVide
             icone={FolderTree}
             titre="Aucun dossier pour le moment"
-            description={peutModifier ? 'Importez le plan de classement de la DGIRD (version 6 : 10 séries, 182 rubriques), ou créez vos séries une à une.' : undefined}
-          >
-            {peutModifier && (
-              <Button onClick={() => importer.mutate()} disabled={importer.isPending}>
-                <Download />
-                {importer.isPending ? 'Import…' : 'Importer le plan de classement DGIRD'}
-              </Button>
-            )}
-          </EtatVide>
+            description={peutModifier ? 'Créez les séries du plan de classement avec « Ajouter une série », puis leurs sous-séries et dossiers.' : undefined}
+          />
         </div>
-      ) : (
+      ) : vue === 'arbre' ? (
         <Arborescence noeuds={arbre} libelle="Plan de classement" />
+      ) : (
+        <TableauGestionPlan
+          dossiers={dossiers ?? []}
+          peutModifier={peutModifier}
+          onModifier={(d) => setModalState({ mode: 'modifier', dossier: d })}
+        />
       )}
+
+      {peutImporter && <ImportPlanModal open={importOuvert} organisationId={organisationId} onClose={() => setImportOuvert(false)} />}
 
       <DossierFormModal
         open={modalState !== null}
@@ -303,15 +339,6 @@ export function PlanClassementManager({ organisationId, peutModifier }: Props) {
         onClose={() => setProducteurs(null)}
       />
 
-      <DossierCategoriesModal
-        dossier={dossierCategories}
-        parametrage={dossierCategories ? resoudre(dossierCategories.id) : null}
-        libelleSource={(() => {
-          const source = dossierCategories ? resoudre(dossierCategories.id).sourceId : null;
-          return source ? (libelleDossier.get(source) ?? null) : null;
-        })()}
-        onClose={() => setDossierCategories(null)}
-      />
     </div>
   );
 }
@@ -369,26 +396,15 @@ function EntitesProductricesModal({
   );
 }
 
-function ResumeCategories({
-  parametrage,
-  codeCategorie,
-}: {
-  parametrage: ReturnType<ReturnType<typeof construireResolveurRubriques>>;
-  codeCategorie: Map<string, string>;
-}) {
-  if (parametrage.categorieIds.length === 0) return null;
-  const defaut = parametrage.parDefautId ? codeCategorie.get(parametrage.parDefautId) : null;
-  const autres = parametrage.categorieIds.length - (defaut ? 1 : 0);
-  const texte = [defaut, autres > 0 ? `+${autres}` : null].filter(Boolean).join(' ');
+function ResumeRegle({ resolue }: { resolue: ReturnType<ReturnType<typeof construireResolveurRegles>> }) {
+  if (!resolue.regle) return null;
+  const titre = `${resolue.herite ? `Règle héritée de ${resolue.source?.code}` : 'Règle de conservation'} : ${resumeRegle(resolue.regle)}`;
   return (
-    <Badge
-      variant={parametrage.herite ? 'muted' : 'outline'}
-      shape="pill"
-      className={parametrage.herite ? 'text-muted-foreground' : undefined}
-      title={parametrage.herite ? 'Catégories héritées du dossier parent' : 'Catégories du tableau de gestion de cette rubrique'}
-    >
-      <TableProperties />
-      {parametrage.herite ? `hérité · ${texte}` : texte}
-    </Badge>
+    <span className={`hidden shrink-0 items-center gap-1.5 sm:inline-flex ${resolue.herite ? 'opacity-60' : ''}`} title={titre}>
+      <span className="text-[12px] tabular-nums text-muted-foreground">
+        {resolue.regle.ageCourant + resolue.regle.ageIntermediaire} ans
+      </span>
+      <BadgeSortPlan sort={resolue.regle.sortFinal} court />
+    </span>
   );
 }

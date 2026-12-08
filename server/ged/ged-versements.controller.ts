@@ -26,10 +26,13 @@ class ModifierVersementDto implements ModifierVersementData {
   @IsOptional() @IsDateString() dateFinExtreme?: string | null;
 }
 
-class ClasserVersementDto {
+class ArchiverVersementDto {
+  @IsUUID() rubriqueId: string;
   @IsString() codeArchivage: string;
-  @IsUUID() dossierParentId: string;
-  @IsOptional() @IsUUID() categorieConservationId?: string | null;
+}
+
+class RenvoyerVersementDto {
+  @IsString() motif: string;
 }
 
 @Controller('ged/versements')
@@ -72,9 +75,25 @@ export class GedVersementsController {
     return this.versementsService.soumettre(id, user);
   }
 
-  @Post(':id/classer')
-  classer(@Param('id') id: string, @Body() dto: ClasserVersementDto, @CurrentUser() user: AuthenticatedUser) {
-    return this.versementsService.classer(id, dto, user);
+  // Refonte GED, lot 3 : traitement par l'archiviste en une action.
+  @Post(':id/archiver')
+  archiver(@Param('id') id: string, @Body() dto: ArchiverVersementDto, @CurrentUser() user: AuthenticatedUser) {
+    return this.versementsService.archiver(id, dto, user);
+  }
+
+  @Post(':id/renvoyer')
+  renvoyer(@Param('id') id: string, @Body() dto: RenvoyerVersementDto, @CurrentUser() user: AuthenticatedUser) {
+    return this.versementsService.renvoyer(id, dto.motif, user);
+  }
+
+  @Get(':id/code-propose')
+  codePropose(@Param('id') id: string, @Query('rubriqueId') rubriqueId: string | undefined, @CurrentUser() user: AuthenticatedUser) {
+    return this.versementsService.proposerCode(id, rubriqueId && /^[0-9a-f-]{36}$/i.test(rubriqueId) ? rubriqueId : null, user);
+  }
+
+  @Get(':id/historique')
+  historique(@Param('id') id: string, @CurrentUser() user: AuthenticatedUser) {
+    return this.versementsService.historique(id, user);
   }
 
   @Post(':id/annuler')

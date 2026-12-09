@@ -30,6 +30,12 @@ export class GedAccesService {
     return this.authorizationService.hasPermission(userId, 'administration', 'modifier', null, false);
   }
 
+  // Refonte GED, lot 1 : l'import du plan (fichier Excel) est réservé à
+  // l'administrateur (« administration / modifier » sur l'organisation).
+  peutImporterPlan(userId: string): Promise<boolean> {
+    return this.authorizationService.hasPermission(userId, 'administration', 'modifier', null, false);
+  }
+
   estResponsableHierarchique(entiteId: string | null, userId: string): Promise<boolean> {
     if (!entiteId) return Promise.resolve(false);
     return this.marchesAcces.estResponsableHierarchique(entiteId, userId);

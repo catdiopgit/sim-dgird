@@ -6,13 +6,16 @@ import {
   compterDocumentsParDossier,
   creerDossierGed,
   definirEntitesProductrices,
-  importerPlanDirectionRoutes,
+  historiqueImportsPlan,
+  impactRegleDossier,
+  importerPlan,
   libelleDossier,
   listDossiers,
   modifierDossierGed,
   supprimerDossierGed,
   type CreerDossierPayload,
   type GedDossier,
+  type LignePlanImport,
   type ModifierDossierPayload,
 } from '../../services/ged/dossiers';
 
@@ -61,20 +64,33 @@ export function useOptionsDossiersGed(organisationId: string | undefined, garder
 
 // Comptage de documents archivés par dossier, pour les badges de l'arbre
 // Archives — CLE_NON_CLASSES agrège les documents dont dossier_id est null.
-export function useCompteurDocumentsParDossier(organisationId: string | undefined) {
+// Refonte GED, lot 4 : compteurs filtrables par versement d'origine, et
+// cumulés (une rubrique compte aussi les documents de ses sous-rubriques).
+export function useCompteurDocumentsParDossier(organisationId: string | undefined, versementId?: string | null) {
   const requete = useQuery({
-    queryKey: ['ged-compteur-documents-dossier', organisationId],
-    queryFn: compterDocumentsParDossier,
+    queryKey: ['ged-compteur-documents-dossier', organisationId, versementId ?? null],
+    queryFn: () => compterDocumentsParDossier(versementId),
     enabled: Boolean(organisationId),
   });
-  const compteurs = useMemo(() => {
+  const { data: dossiers } = useDossiers(organisationId);
+  const { compteurs, cumules } = useMemo(() => {
     const map = new Map<string, number>();
     for (const ligne of requete.data ?? []) {
       map.set(ligne.dossier_id ?? CLE_NON_CLASSES, ligne.nb);
     }
-    return map;
-  }, [requete.data]);
-  return { ...requete, compteurs };
+    const parent = new Map((dossiers ?? []).map((d) => [d.id, d.parent_dossier_id]));
+    const totaux = new Map<string, number>();
+    for (const [id, nb] of map) {
+      if (id === CLE_NON_CLASSES) continue;
+      let curseur: string | null | undefined = id;
+      for (let i = 0; curseur && i < 50; i++) {
+        totaux.set(curseur, (totaux.get(curseur) ?? 0) + nb);
+        curseur = parent.get(curseur);
+      }
+    }
+    return { compteurs: map, cumules: totaux };
+  }, [requete.data, dossiers]);
+  return { ...requete, compteurs, cumules };
 }
 
 export function useCreerDossierGed(organisationId: string | undefined) {
@@ -96,6 +112,11 @@ export function useModifierDossierGed(organisationId: string | undefined) {
     onSuccess: () => {
       message.success('Dossier mis à jour.');
       void queryClient.invalidateQueries({ queryKey: ['ged-dossiers', organisationId] });
+      // La règle des trois âges est lue en direct : les échéances ont pu bouger.
+      void queryClient.invalidateQueries({ queryKey: ['ged-echeancier'] });
+      void queryClient.invalidateQueries({ queryKey: ['ged-echeancier-indicateurs'] });
+      void queryClient.invalidateQueries({ queryKey: ['ged-document'] });
+      void queryClient.invalidateQueries({ queryKey: ['ged-impact-regle'] });
     },
     onError: (error: Error) => message.error(error.message),
   });
@@ -133,14 +154,32 @@ export function useEntitesProductrices(organisationId: string | undefined) {
   });
 }
 
-export function useImporterPlanDirectionRoutes(organisationId: string | undefined) {
+export function useHistoriqueImportsPlan(actif: boolean) {
+  return useQuery({ queryKey: ['ged-plan-imports'], queryFn: historiqueImportsPlan, enabled: actif });
+}
+
+export function useImporterPlan(organisationId: string | undefined) {
   const invalider = useInvaliderPlan(organisationId);
+  const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: () => importerPlanDirectionRoutes(),
+    mutationFn: ({ nomFichier, lignes }: { nomFichier: string; lignes: LignePlanImport[] }) => importerPlan(nomFichier, lignes),
     onSuccess: (r) => {
-      message.success(`Plan de classement importé : ${r.nbDossiers} dossiers.`);
+      if (r.anomalies.length > 0) return;
+      message.success(
+        `Plan importé : ${r.resume.nbCrees} créée(s), ${r.resume.nbModifies} mise(s) à jour, ${r.resume.nbSupprimes} supprimée(s).`,
+      );
       invalider();
+      void queryClient.invalidateQueries({ queryKey: ['ged-plan-imports'] });
     },
     onError: (error: Error) => message.error(error.message),
+  });
+}
+
+// Refonte GED, lot 2 : nombre de documents concernés par la règle d'une rubrique.
+export function useImpactRegle(dossierId: string | null | undefined) {
+  return useQuery({
+    queryKey: ['ged-impact-regle', dossierId],
+    queryFn: () => impactRegleDossier(dossierId as string),
+    enabled: Boolean(dossierId),
   });
 }

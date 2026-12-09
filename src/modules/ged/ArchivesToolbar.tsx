@@ -2,6 +2,8 @@ import { ChevronRight, LayoutGrid, List, Search } from 'lucide-react';
 import { Fragment, useMemo } from 'react';
 import { NativeSelect } from '../../components/ui/native-select';
 import { CLE_NON_CLASSES } from '../../hooks/ged/useDossiers';
+import { useVersements } from '../../hooks/ged/useVersements';
+import { etatVersement } from '../../services/ged/versements';
 import { champBase } from '../../lib/styles';
 import { cn } from '../../lib/utils';
 import type { GedDossier } from '../../services/ged/dossiers';
@@ -10,7 +12,10 @@ export type VueArchives = 'grille' | 'liste';
 export type TriArchives = 'nom' | 'date' | 'taille' | 'type';
 
 interface Props {
+  organisationId: string;
   dossiers: GedDossier[];
+  versementId: string | null;
+  onChangeVersement: (id: string | null) => void;
   dossierSelectionneId: string | null;
   onNaviguer: (id: string | null) => void;
   texteRecherche: string;
@@ -22,7 +27,10 @@ interface Props {
 }
 
 export function ArchivesToolbar({
+  organisationId,
   dossiers,
+  versementId,
+  onChangeVersement,
   dossierSelectionneId,
   onNaviguer,
   texteRecherche,
@@ -33,6 +41,15 @@ export function ArchivesToolbar({
   onChangeTri,
 }: Props) {
   const dossierParId = useMemo(() => new Map(dossiers.map((d) => [d.id, d])), [dossiers]);
+  const { data: versements } = useVersements(organisationId);
+  // Versements archivés, du plus récent au plus ancien.
+  const versementsArchives = useMemo(
+    () =>
+      (versements ?? [])
+        .filter((v) => etatVersement(v) === 'archive')
+        .sort((a, b) => (b.archive_le ?? '').localeCompare(a.archive_le ?? '')),
+    [versements],
+  );
 
   const fil = useMemo(() => {
     const items: { id: string | null; libelle: string }[] = [{ id: null, libelle: 'Archives' }];
@@ -89,7 +106,20 @@ export function ArchivesToolbar({
             className={cn(champBase, 'h-9 pl-9 pr-3 text-[13px]')}
           />
         </label>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <NativeSelect
+            value={versementId ?? ''}
+            onChange={(e) => onChangeVersement(e.target.value || null)}
+            aria-label="Versement d'origine"
+            className="w-64 [&_select]:h-9 [&_select]:text-[13px]"
+          >
+            <option value="">Tous les versements</option>
+            {versementsArchives.map((v) => (
+              <option key={v.id} value={v.id}>
+                {v.code_archivage ? `${v.code_archivage} — ${v.objet}` : v.objet}
+              </option>
+            ))}
+          </NativeSelect>
           <NativeSelect
             value={tri}
             onChange={(e) => onChangeTri(e.target.value as TriArchives)}

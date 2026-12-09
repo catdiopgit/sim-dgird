@@ -1,57 +1,15 @@
-import { Body, Controller, Delete, ForbiddenException, Get, Param, Patch, Post, Put, Query } from '@nestjs/common';
-import { ArrayUnique, IsArray, IsBoolean, IsDateString, IsIn, IsInt, IsOptional, IsString, IsUUID, Max, Min } from 'class-validator';
+import { Body, Controller, ForbiddenException, Get, Param, Post, Put, Query } from '@nestjs/common';
+import { IsBoolean, IsDateString, IsIn, IsInt, IsOptional, IsString, IsUUID, Max, Min } from 'class-validator';
 import { Type } from 'class-transformer';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 import type { AuthenticatedUser } from '../auth/strategies/jwt.strategy';
-import type { SortFinal, TypeDua } from './entities/ged-categorie-conservation.entity';
 import type { StatutConservation } from './entities/document.entity';
-import {
-  GedConservationService,
-  type CategorieConservationData,
-  type ModifierCategorieConservationData,
-  type ParametrageDossierData,
-} from './ged-conservation.service';
+import { GedConservationService } from './ged-conservation.service';
 import { GedAccesService } from './ged-acces.service';
 import { GedEcheancierService, type FiltresEcheancier, type OngletEcheancier } from './ged-echeancier.service';
 
-const TYPES_DUA = ['duree', 'validite'];
 const SORTS = ['V', 'T', 'D'];
-const ONGLETS = ['echus', 'a_echoir', 'validite', 'sans_categorie', 'geles', 'traites', 'tous'];
-
-class CategorieDto implements CategorieConservationData {
-  @IsString() code: string;
-  @IsString() libelle: string;
-  @IsOptional() @IsString() serie?: string | null;
-  @IsOptional() @IsString() contenu?: string | null;
-  @IsOptional() @IsString() sousSeries?: string | null;
-  @IsIn(TYPES_DUA) typeDua: TypeDua;
-  @IsOptional() @IsInt() @Min(1) duaAnnees?: number | null;
-  @IsOptional() @IsString() pointDepart?: string | null;
-  @IsIn(SORTS) sortFinal: SortFinal;
-  @IsOptional() @IsString() observations?: string | null;
-  @IsOptional() @IsInt() ordre?: number;
-}
-
-class ModifierCategorieDto implements ModifierCategorieConservationData {
-  @IsOptional() @IsString() code?: string;
-  @IsOptional() @IsString() libelle?: string;
-  @IsOptional() @IsString() serie?: string | null;
-  @IsOptional() @IsString() contenu?: string | null;
-  @IsOptional() @IsString() sousSeries?: string | null;
-  @IsOptional() @IsIn(TYPES_DUA) typeDua?: TypeDua;
-  @IsOptional() @IsInt() @Min(1) duaAnnees?: number | null;
-  @IsOptional() @IsString() pointDepart?: string | null;
-  @IsOptional() @IsIn(SORTS) sortFinal?: SortFinal;
-  @IsOptional() @IsString() observations?: string | null;
-  @IsOptional() @IsInt() ordre?: number;
-  @IsOptional() @IsBoolean() actif?: boolean;
-  @IsOptional() @IsBoolean() appliquerAuxDocuments?: boolean;
-}
-
-class ParametrageDossierDto implements ParametrageDossierData {
-  @IsArray() @ArrayUnique() @IsUUID('all', { each: true }) categorieIds: string[];
-  @IsOptional() @IsUUID() categorieParDefautId?: string | null;
-}
+const ONGLETS = ['echus', 'a_echoir', 'intermediaire', 'a_renseigner', 'sans_regle', 'geles', 'traites', 'tous'];
 
 class PreavisDto {
   @IsInt() @Min(1) @Max(60) mois: number;
@@ -61,7 +19,6 @@ class FiltresEcheancierDto implements FiltresEcheancier {
   @IsOptional() @IsIn(ONGLETS) onglet?: OngletEcheancier;
   @IsOptional() @Type(() => Number) @IsInt() horizonMois?: number;
   @IsOptional() @IsIn(SORTS) sortFinal?: string;
-  @IsOptional() @IsUUID() categorieId?: string;
   @IsOptional() @IsUUID() dossierId?: string;
   @IsOptional() @IsString() recherche?: string;
 }
@@ -76,14 +33,14 @@ class StatutDto {
   @IsOptional() @IsString() commentaire?: string | null;
 }
 
-class FinValiditeDto {
+class DateDepartDto {
   @IsOptional() @IsDateString() date?: string | null;
 }
 
-// Tableau de gestion des archives. Le référentiel et le paramétrage des
-// rubriques suivent les droits du plan de classement (archiviste ou
-// administration/modifier sur l'organisation : GedAccesService.peutGererPlan) ;
-// l'échéancier et ses actions sont réservés à l'archiviste.
+// Conservation des archives : préavis des alertes (droits du plan de
+// classement : archiviste ou administration/modifier, GedAccesService.peutGererPlan),
+// échéancier et actions de sort final (archiviste). Les règles des trois âges
+// sont portées par le plan (lot 4 : plus de tableau de gestion par catégories).
 @Controller('ged/conservation')
 export class GedConservationController {
   constructor(
@@ -94,7 +51,7 @@ export class GedConservationController {
 
   private async exigerGestionPlan(user: AuthenticatedUser): Promise<void> {
     if (!(await this.acces.peutGererPlan(user.id))) {
-      throw new ForbiddenException("Seul l'archiviste ou un administrateur peut modifier le tableau de gestion");
+      throw new ForbiddenException("Seul l'archiviste ou un administrateur peut modifier le préavis des alertes");
     }
   }
 
@@ -102,31 +59,6 @@ export class GedConservationController {
     if (!(await this.acces.estArchiviste(user.id))) {
       throw new ForbiddenException("L'échéancier est réservé à l'archiviste");
     }
-  }
-
-  // --- Référentiel (lecture ouverte aux utilisateurs de l'organisation : données de référence) ---
-
-  @Get('categories')
-  listerCategories(@CurrentUser() user: AuthenticatedUser) {
-    return this.conservation.findAll(user.organisationId);
-  }
-
-  @Post('categories')
-  async creerCategorie(@Body() dto: CategorieDto, @CurrentUser() user: AuthenticatedUser) {
-    await this.exigerGestionPlan(user);
-    return this.conservation.create(user.organisationId, dto);
-  }
-
-  @Patch('categories/:id')
-  async modifierCategorie(@Param('id') id: string, @Body() dto: ModifierCategorieDto, @CurrentUser() user: AuthenticatedUser) {
-    await this.exigerGestionPlan(user);
-    return this.conservation.update(id, user.organisationId, dto);
-  }
-
-  @Delete('categories/:id')
-  async supprimerCategorie(@Param('id') id: string, @CurrentUser() user: AuthenticatedUser) {
-    await this.exigerGestionPlan(user);
-    return this.conservation.remove(id, user.organisationId);
   }
 
   @Get('preavis')
@@ -138,19 +70,6 @@ export class GedConservationController {
   async modifierPreavis(@Body() dto: PreavisDto, @CurrentUser() user: AuthenticatedUser) {
     await this.exigerGestionPlan(user);
     return { mois: await this.conservation.modifierPreavisMois(user.organisationId, dto.mois) };
-  }
-
-  // --- Rubriques du plan de classement ---
-
-  @Get('dossiers')
-  listerLiens(@CurrentUser() user: AuthenticatedUser) {
-    return this.conservation.listerLiens(user.organisationId);
-  }
-
-  @Put('dossiers/:id')
-  async parametrerDossier(@Param('id') id: string, @Body() dto: ParametrageDossierDto, @CurrentUser() user: AuthenticatedUser) {
-    await this.exigerGestionPlan(user);
-    return this.conservation.parametrerDossier(id, user.organisationId, dto);
   }
 
   // --- Échéancier (archiviste) ---
@@ -185,9 +104,9 @@ export class GedConservationController {
     return this.echeancier.changerStatut(id, dto.statut, dto.commentaire ?? null, user);
   }
 
-  @Post('documents/:id/fin-validite')
-  async finValidite(@Param('id') id: string, @Body() dto: FinValiditeDto, @CurrentUser() user: AuthenticatedUser) {
+  @Post('documents/:id/date-depart')
+  async dateDepart(@Param('id') id: string, @Body() dto: DateDepartDto, @CurrentUser() user: AuthenticatedUser) {
     await this.exigerArchiviste(user);
-    return this.echeancier.definirFinValidite(id, dto.date ?? null, user);
+    return this.echeancier.definirDateDepart(id, dto.date ?? null, user);
   }
 }

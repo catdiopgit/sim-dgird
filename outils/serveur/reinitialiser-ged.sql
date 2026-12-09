@@ -3,7 +3,8 @@
 -- droits, consultations), versements et leur circuit, notifications GED,
 -- dossiers du plan de classement (droits et entités productrices compris).
 -- Les documents des courriers, projets, marchés et missions ne sont pas touchés.
--- Les catégories GED et le circuit « ged-standard » (définition) sont conservés.
+-- Le préavis des alertes est conservé. (Refonte GED, lot 4 : plus de catégories
+-- ni de dossiers de versements ; les règles viennent du plan importé ensuite.)
 \set ON_ERROR_STOP on
 begin;
 

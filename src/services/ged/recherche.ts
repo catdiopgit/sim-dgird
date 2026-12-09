@@ -5,6 +5,8 @@ import type { Document } from './documents';
 export interface RechercheDocumentsPayload {
   p_texte?: string | null;
   p_dossier_id?: string | null;
+  // Refonte GED, lot 4 : filtre par versement d'origine.
+  p_versement_id?: string | null;
   p_confidentialite_valeur_id?: string | null;
   p_seulement_non_classes?: boolean;
   p_limite?: number;
@@ -20,6 +22,7 @@ export async function rechercherDocuments(payload: RechercheDocumentsPayload): P
   const data = await api.get<unknown[]>('/ged/recherche', {
     texte: payload.p_texte ?? undefined,
     dossierId: payload.p_dossier_id ?? undefined,
+    versementId: payload.p_versement_id ?? undefined,
     confidentialiteValeurId: payload.p_confidentialite_valeur_id ?? undefined,
     seulementNonClasses: payload.p_seulement_non_classes,
     limite: payload.p_limite,

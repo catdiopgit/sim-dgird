@@ -9,7 +9,6 @@ import { DocumentVersion } from './entities/document-version.entity';
 import { GedVersement } from './entities/ged-versement.entity';
 import { GedAccesService } from './ged-acces.service';
 import { GedVersementsService } from './ged-versements.service';
-import { GedConservationService } from './ged-conservation.service';
 
 export interface AjouterDocumentData {
   titre: string;
@@ -32,8 +31,6 @@ export interface ClasserDocumentData {
   dossierId?: string | null;
   motsCles?: string[];
   dateDocument?: string;
-  // Catégorie du tableau de gestion ; par défaut celle de la rubrique.
-  categorieConservationId?: string | null;
 }
 
 // Portage de app.can_view_document (0057, dernier corps, aware confidentialité) et
@@ -51,7 +48,6 @@ export class GedDocumentsService {
     private readonly marchesAcces: MarchesAccesService,
     private readonly acces: GedAccesService,
     private readonly versementsService: GedVersementsService,
-    private readonly conservation: GedConservationService,
   ) {}
 
   // v8.6 : un document est archivé quand son versement a atteint l'étape
@@ -328,8 +324,8 @@ export class GedDocumentsService {
     }
     if (document.versementId && !(await this.estArchive(document))) {
       const versement = await this.versements.findOneBy({ id: document.versementId });
-      if (versement?.etapeCode !== 'classement') {
-        throw new BadRequestException("Le classement se fait à l'étape « En classement » du versement");
+      if (versement?.etapeCode !== 'soumis') {
+        throw new BadRequestException("Un document se classe quand son versement est soumis ou archivé");
       }
     }
 
@@ -350,13 +346,8 @@ export class GedDocumentsService {
       if (!rows[0].actif) throw new BadRequestException('Ce dossier du plan de classement est désactivé');
     }
 
-    // Tableau de gestion : catégorie choisie ou par défaut de la rubrique.
+    // Les échéances suivent la règle de la rubrique (trigger trg_documents_echeances).
     const dateDocument = data.dateDocument ?? document.dateDocument;
-    const conservation = await this.conservation.resoudrePourDocument(
-      { ...document, dateDocument },
-      dossierId,
-      data.categorieConservationId,
-    );
     const dateChangee = dateDocument !== document.dateDocument;
 
     await this.documents.update(id, {
@@ -365,7 +356,6 @@ export class GedDocumentsService {
       motsCles: data.motsCles ?? document.motsCles,
       dateDocument,
       ...(dateChangee ? { alertePreavisLe: null, alerteEchueLe: null } : {}),
-      ...conservation,
     });
     return this.findOne(id, user);
   }

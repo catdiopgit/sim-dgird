@@ -40,4 +40,4 @@ if ((Test-Path $liste) -and (Test-Path $ged)) {
   }
 }
 Write-Output "Fichiers GED effacés : $n"
-Write-Output 'GED remise à zéro. Importez maintenant le plan : Administration > Paramétrage > Plan de classement > Importer le plan de classement DGIRD.'
+Write-Output 'GED remise à zéro. Importez maintenant le plan (classeur Excel) : Administration > Paramétrage > Plan de classement > Importer.'

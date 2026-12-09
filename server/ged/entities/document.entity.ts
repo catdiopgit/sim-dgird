@@ -1,7 +1,9 @@
 import { Column, CreateDateColumn, Entity, PrimaryGeneratedColumn, UpdateDateColumn } from 'typeorm';
-import type { SortFinal, TypeDua } from './ged-categorie-conservation.entity';
+import type { PointDepart } from './ged-dossier.entity';
 
 export type StatutConservation = 'actif' | 'verse' | 'trie' | 'detruit';
+// Sort final appliqué à l'échéance (le plan note C ce qui est ici V, versement).
+export type SortFinal = 'V' | 'T' | 'D';
 
 // projet_id/livrable_id/avenant_id/decaissement_id/mission_id/type_projet_valeur_id :
 // colonnes ajoutées par les migrations Projets v3/Missions (0072+/0077), hors périmètre
@@ -82,35 +84,44 @@ export class Document {
   @Column({ type: 'uuid', name: 'confidentialite_valeur_id', nullable: true })
   confidentialiteValeurId: string | null;
 
-  // --- Tableau de gestion (migration GedTableauGestion) ---
+  // --- Conservation (règle des trois âges de la rubrique, lots 2 et 4) ---
 
-  // Point de départ de la DUA (décision métier : la date du document, quelle
-  // que soit la mention « point de départ » de la catégorie).
+  // Date du document : point de départ « date du document » ou « fin d'année ».
   @Column({ type: 'date', name: 'date_document' })
   dateDocument: string;
 
-  @Column({ type: 'uuid', name: 'categorie_conservation_id', nullable: true })
-  categorieConservationId: string | null;
-
-  // Copie de la DUA et du sort final de la catégorie au moment où elle est
-  // appliquée (une modification ultérieure du référentiel ne se propage que si
-  // l'administrateur le demande explicitement).
-  @Column({ type: 'text', name: 'dua_type', nullable: true })
-  duaType: TypeDua | null;
-
-  @Column({ type: 'int', name: 'dua_annees', nullable: true })
-  duaAnnees: number | null;
-
+  // Sort final de la règle, posé par le trigger trg_documents_echeances.
   @Column({ type: 'text', name: 'sort_final', nullable: true })
   sortFinal: SortFinal | null;
 
-  // Catégories « Validité » seulement : date saisie par l'archiviste.
-  @Column({ type: 'date', name: 'date_fin_validite', nullable: true })
-  dateFinValidite: string | null;
-
-  // Colonne générée (date_document + DUA, ou date_fin_validite) — lecture seule.
+  // Échéance du sort final, calculée par le trigger trg_documents_echeances
+  // (refonte GED, lot 2) : départ + âge courant + âge intermédiaire selon la
+  // règle du plan lue en direct, sinon calcul historique par catégorie.
+  // Figée au sort final. Lecture seule.
   @Column({ type: 'date', name: 'date_echeance_dua', nullable: true, insert: false, update: false })
   dateEcheanceDua: string | null;
+
+  // Date de l'événement qui sert de point de départ (clôture, fin de validité,
+  // départ de l'agent), saisie par l'archiviste.
+  @Column({ type: 'date', name: 'date_depart_saisie', nullable: true })
+  dateDepartSaisie: string | null;
+
+  // Règle du plan appliquée (rubrique qui la porte et sa copie), posée par le
+  // trigger — lecture seule.
+  @Column({ type: 'uuid', name: 'regle_source_id', nullable: true, insert: false, update: false })
+  regleSourceId: string | null;
+
+  @Column({ type: 'text', name: 'point_depart', nullable: true, insert: false, update: false })
+  pointDepart: PointDepart | null;
+
+  @Column({ type: 'int', name: 'age_courant', nullable: true, insert: false, update: false })
+  ageCourant: number | null;
+
+  @Column({ type: 'int', name: 'age_intermediaire', nullable: true, insert: false, update: false })
+  ageIntermediaire: number | null;
+
+  @Column({ type: 'date', name: 'date_fin_age_courant', nullable: true, insert: false, update: false })
+  dateFinAgeCourant: string | null;
 
   @Column({ type: 'text', name: 'statut_conservation', default: 'actif' })
   statutConservation: StatutConservation;

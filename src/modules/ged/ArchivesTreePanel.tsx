@@ -8,6 +8,9 @@ import { comparerDossiers, type GedDossier } from '../../services/ged/dossiers';
 interface Props {
   organisationId: string;
   dossierSelectionneId: string | null;
+  // Filtre par versement d'origine : seules les branches qui contiennent ses
+  // documents restent affichées.
+  versementId: string | null;
   onSelectionner: (id: string | null) => void;
 }
 
@@ -68,16 +71,17 @@ function Ligne({
 }
 
 // Panneau gauche de l'explorateur Archives : navigation en lecture seule dans
-// le plan de classement (ged_dossiers). Aucune création/renommage ici — cette
-// gestion reste réservée à Administration > Paramétrage et au panneau
-// Classement (cf. project_ged_plan_classement).
-export function ArchivesTreePanel({ organisationId, dossierSelectionneId, onSelectionner }: Props) {
+// le plan de classement (séries et rubriques). Aucune création/renommage ici :
+// cette gestion reste réservée à Administration > Paramétrage. Le nombre
+// affiché compte aussi les documents des sous-rubriques.
+export function ArchivesTreePanel({ organisationId, dossierSelectionneId, versementId, onSelectionner }: Props) {
   const { data: dossiers, isLoading } = useDossiers(organisationId);
-  const { compteurs } = useCompteurDocumentsParDossier(organisationId);
+  const { compteurs, cumules } = useCompteurDocumentsParDossier(organisationId, versementId);
 
   const { enfantsParParent, cheminVersSelection } = useMemo(() => {
     const enfants = new Map<string | null, GedDossier[]>();
     for (const d of dossiers ?? []) {
+      if (versementId && !cumules.get(d.id)) continue;
       const liste = enfants.get(d.parent_dossier_id) ?? [];
       liste.push(d);
       enfants.set(d.parent_dossier_id, liste);
@@ -92,7 +96,7 @@ export function ArchivesTreePanel({ organisationId, dossierSelectionneId, onSele
       curseur = parentParId.get(curseur) ?? null;
     }
     return { enfantsParParent: enfants, cheminVersSelection: chemin };
-  }, [dossiers, dossierSelectionneId]);
+  }, [dossiers, dossierSelectionneId, versementId, cumules]);
 
   // Expansion librement pilotée par l'utilisateur ; on y fusionne simplement
   // le chemin vers la sélection courante quand elle change, sans écraser ce
@@ -125,7 +129,7 @@ export function ArchivesTreePanel({ organisationId, dossierSelectionneId, onSele
             actif={actif}
             icone={<Icone className="size-4 shrink-0 fill-gold/25 text-gold" />}
             libelle={`${d.code} — ${d.libelle}`}
-            nombre={compteurs.get(d.id)}
+            nombre={cumules.get(d.id)}
             ouvert={ouvert}
             onBasculer={aEnfants ? () => basculer(d.id) : undefined}
             onClick={() => onSelectionner(d.id)}
@@ -157,7 +161,9 @@ export function ArchivesTreePanel({ organisationId, dossierSelectionneId, onSele
         onClick={() => onSelectionner(null)}
       />
       {(enfantsParParent.get(null) ?? []).length === 0 ? (
-        <p className="px-3 py-2 text-[13px] text-muted-foreground">Aucun dossier pour le moment.</p>
+        <p className="px-3 py-2 text-[13px] text-muted-foreground">
+          {versementId ? 'Aucun document de ce versement.' : 'Aucune rubrique pour le moment.'}
+        </p>
       ) : (
         <ul className="mt-1">{rendre(null, 0)}</ul>
       )}

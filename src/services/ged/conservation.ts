@@ -1,72 +1,22 @@
 import { api } from '../../config/apiClient';
-import { toCamelCase, toSnakeCase } from '../../utils/caseMapping';
+import { toSnakeCase } from '../../utils/caseMapping';
 import type { Document } from './documents';
+import type { PointDepart } from './dossiers';
 
-// Tableau de gestion des archives (server/ged/ged-conservation.controller.ts) :
-// référentiel des catégories (DUA, sort final), paramétrage des rubriques du
-// plan de classement, échéancier et actions de l'archiviste.
+// Conservation des archives (server/ged/ged-conservation.controller.ts) :
+// préavis des alertes, échéancier et actions de l'archiviste. Les règles des
+// trois âges sont portées par le plan de classement (lot 4 : plus de tableau
+// de gestion par catégories).
 
-export type TypeDua = 'duree' | 'validite';
 export type SortFinal = 'V' | 'T' | 'D';
 export type StatutConservation = 'actif' | 'verse' | 'trie' | 'detruit';
 
-export interface CategorieConservation {
-  id: string;
-  organisation_id: string;
-  code: string;
-  serie: string | null;
-  libelle: string;
-  contenu: string | null;
-  sous_series: string | null;
-  type_dua: TypeDua;
-  dua_annees: number | null;
-  point_depart: string | null;
-  sort_final: SortFinal;
-  observations: string | null;
-  ordre: number;
-  actif: boolean;
-  created_at: string;
-  updated_at: string;
-}
-
-export interface CategorieConservationPayload {
-  code: string;
-  libelle: string;
-  serie?: string | null;
-  contenu?: string | null;
-  sous_series?: string | null;
-  type_dua: TypeDua;
-  dua_annees?: number | null;
-  point_depart?: string | null;
-  sort_final: SortFinal;
-  observations?: string | null;
-  ordre?: number;
-}
-
-export interface ModifierCategoriePayload extends Partial<CategorieConservationPayload> {
-  actif?: boolean;
-  appliquer_aux_documents?: boolean;
-}
-
-export interface LienDossierCategorie {
-  dossier_id: string;
-  categorie_id: string;
-  par_defaut: boolean;
-}
-
-export interface CategoriesEffectives {
-  dossier_source_id: string | null;
-  categorie_ids: string[];
-  categorie_par_defaut_id: string | null;
-}
-
-export type OngletEcheancier = 'echus' | 'a_echoir' | 'validite' | 'sans_categorie' | 'geles' | 'traites' | 'tous';
+export type OngletEcheancier = 'echus' | 'a_echoir' | 'intermediaire' | 'a_renseigner' | 'sans_regle' | 'geles' | 'traites' | 'tous';
 
 export interface FiltresEcheancier {
   onglet: OngletEcheancier;
   horizon_mois?: number;
   sort_final?: SortFinal | '';
-  categorie_id?: string;
   dossier_id?: string;
   recherche?: string;
 }
@@ -76,19 +26,20 @@ export interface LigneEcheancier {
   titre: string;
   date_document: string;
   date_echeance_dua: string | null;
-  date_fin_validite: string | null;
-  dua_type: TypeDua | null;
-  dua_annees: number | null;
+  date_depart_saisie: string | null;
+  date_fin_age_courant: string | null;
+  point_depart: PointDepart | null;
+  age_courant: number | null;
+  age_intermediaire: number | null;
+  regle_source_id: string | null;
+  regle_source_code: string | null;
+  regle_source_libelle: string | null;
   sort_final: SortFinal | null;
   statut_conservation: StatutConservation;
   statut_conservation_le: string | null;
   commentaire_conservation: string | null;
   gel: boolean;
   motif_gel: string | null;
-  categorie_id: string | null;
-  categorie_code: string | null;
-  categorie_libelle: string | null;
-  categorie_observations: string | null;
   dossier_id: string | null;
   dossier_code: string | null;
   dossier_libelle: string | null;
@@ -99,31 +50,14 @@ export interface IndicateursEcheancier {
   a_echoir_3: number;
   a_echoir_6: number;
   a_echoir_12: number;
-  validite: number;
-  sans_categorie: number;
+  intermediaire: number;
+  a_renseigner: number;
+  sans_regle: number;
   geles: number;
   preavis_mois: number;
 }
 
 const BASE = '/ged/conservation';
-
-// --- Référentiel ---
-
-export async function listCategoriesConservation(): Promise<CategorieConservation[]> {
-  return toSnakeCase<CategorieConservation[]>(await api.get<unknown[]>(`${BASE}/categories`));
-}
-
-export async function creerCategorieConservation(payload: CategorieConservationPayload): Promise<CategorieConservation> {
-  return toSnakeCase<CategorieConservation>(await api.post<unknown>(`${BASE}/categories`, toCamelCase(payload)));
-}
-
-export async function modifierCategorieConservation(id: string, payload: ModifierCategoriePayload): Promise<CategorieConservation> {
-  return toSnakeCase<CategorieConservation>(await api.patch<unknown>(`${BASE}/categories/${id}`, toCamelCase(payload)));
-}
-
-export async function supprimerCategorieConservation(id: string): Promise<void> {
-  await api.delete(`${BASE}/categories/${id}`);
-}
 
 export async function lirePreavisAlerte(): Promise<number> {
   return (await api.get<{ mois: number }>(`${BASE}/preavis`)).mois;
@@ -131,21 +65,6 @@ export async function lirePreavisAlerte(): Promise<number> {
 
 export async function modifierPreavisAlerte(mois: number): Promise<number> {
   return (await api.put<{ mois: number }>(`${BASE}/preavis`, { mois })).mois;
-}
-
-// --- Rubriques du plan de classement ---
-
-export async function listLiensDossierCategories(): Promise<LienDossierCategorie[]> {
-  return toSnakeCase<LienDossierCategorie[]>(await api.get<unknown[]>(`${BASE}/dossiers`));
-}
-
-export async function parametrerDossier(
-  dossierId: string,
-  categorieIds: string[],
-  categorieParDefautId: string | null,
-): Promise<{ categories_effectives: CategoriesEffectives; documents_mis_a_jour: number }> {
-  const data = await api.put<unknown>(`${BASE}/dossiers/${dossierId}`, { categorieIds, categorieParDefautId });
-  return toSnakeCase<{ categories_effectives: CategoriesEffectives; documents_mis_a_jour: number }>(data);
 }
 
 // --- Échéancier ---
@@ -158,7 +77,6 @@ export async function listEcheancier(filtres: FiltresEcheancier): Promise<LigneE
   const params: Record<string, string> = { onglet: filtres.onglet };
   if (filtres.horizon_mois) params.horizonMois = String(filtres.horizon_mois);
   if (filtres.sort_final) params.sortFinal = filtres.sort_final;
-  if (filtres.categorie_id) params.categorieId = filtres.categorie_id;
   if (filtres.dossier_id) params.dossierId = filtres.dossier_id;
   if (filtres.recherche?.trim()) params.recherche = filtres.recherche.trim();
   return api.get<LigneEcheancier[]>(`${BASE}/echeancier`, params);
@@ -183,6 +101,8 @@ export async function changerStatutConservation(id: string, statut: StatutConser
   );
 }
 
-export async function definirFinValidite(id: string, date: string | null): Promise<Document> {
-  return toSnakeCase<Document>(await api.post<unknown>(`${BASE}/documents/${id}/fin-validite`, { date }));
+// Refonte GED, lot 2 : date de l'événement qui sert de point de départ
+// (clôture, fin de validité, départ de l'agent).
+export async function definirDateDepart(id: string, date: string | null): Promise<Document> {
+  return toSnakeCase<Document>(await api.post<unknown>(`${BASE}/documents/${id}/date-depart`, { date }));
 }

@@ -24,17 +24,16 @@ export class GedVersement {
   @Column({ type: 'text', nullable: true })
   description: string | null;
 
-  // true = brouillon éditable ; passé à false par GedVersementsService.soumettre.
-  // Repassé à true automatiquement par le trigger SQL app.sync_etape_cache quand
-  // le workflow atteint une étape type_etape='rejet' ("À corriger").
+  // true = brouillon éditable ; passé à false à la soumission, repassé à true
+  // par un renvoi pour correction (refonte GED, lot 3).
   @Column({ type: 'boolean', default: true })
   brouillon: boolean;
 
   @Column({ type: 'uuid', name: 'workflow_instance_id', nullable: true })
   workflowInstanceId: string | null;
 
-  // Dénormalisés, maintenus par app.sync_etape_cache (catégorie 1) — mêmes règles
-  // que Courrier (voir Courrier.etapeCode/etapeLibelle).
+  // État du circuit court (lot 3) : null en brouillon, 'soumis', 'archivage'.
+  // workflowInstanceId ne subsiste que pour l'historique de l'ancien circuit.
   @Column({ type: 'text', name: 'etape_code', nullable: true })
   etapeCode: string | null;
 
@@ -55,9 +54,6 @@ export class GedVersement {
   @Column({ type: 'text', name: 'code_archivage', nullable: true })
   codeArchivage: string | null;
 
-  @Column({ type: 'uuid', name: 'dossier_versement_id', nullable: true })
-  dossierVersementId: string | null;
-
   @Column({ type: 'timestamptz', name: 'soumis_le', nullable: true })
   soumisLe: Date | null;
 
@@ -66,6 +62,20 @@ export class GedVersement {
 
   @Column({ type: 'timestamptz', name: 'archive_le', nullable: true })
   archiveLe: Date | null;
+
+  // Refonte GED, lot 3 : renvoi pour correction (motif affiché au déposant
+  // jusqu'à la nouvelle soumission) et auteur de l'archivage.
+  @Column({ type: 'text', name: 'renvoi_motif', nullable: true })
+  renvoiMotif: string | null;
+
+  @Column({ type: 'timestamptz', name: 'renvoye_le', nullable: true })
+  renvoyeLe: Date | null;
+
+  @Column({ type: 'uuid', name: 'renvoye_par', nullable: true })
+  renvoyePar: string | null;
+
+  @Column({ type: 'uuid', name: 'archive_par', nullable: true })
+  archivePar: string | null;
 
   @CreateDateColumn({ name: 'created_at' })
   createdAt: Date;

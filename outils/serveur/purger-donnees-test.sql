@@ -25,15 +25,10 @@ select workflow_instance_id as id from courriers where workflow_instance_id is n
 union select workflow_instance_id from ged_versements where workflow_instance_id is not null
 union select workflow_instance_id from livrables where workflow_instance_id is not null;
 
--- Dossiers créés par le classement des versements (et leurs sous-dossiers) ;
--- le plan de classement lui-même n'est pas touché.
-create temp table _dossiers on commit drop as
-with recursive arbre as (
-  select id from ged_dossiers where id in (select dossier_versement_id from ged_versements where dossier_versement_id is not null)
-  union
-  select g.id from ged_dossiers g join arbre a on g.parent_dossier_id = a.id
-)
-select id from arbre;
+-- Dossiers créés par le classement des versements (ancien circuit) : retirés
+-- du plan par la refonte GED (lot 4), il n'en reste plus. Table gardée vide
+-- pour la suite du script ; le plan de classement lui-même n'est pas touché.
+create temp table _dossiers (id uuid) on commit drop;
 
 -- Fichiers à mettre de côté (lus par le .ps1 après validation)
 \copy (select storage_path from courrier_pieces_jointes where storage_path is not null) to 'fichiers-courrier.txt'

@@ -15,7 +15,7 @@ import { Courrier, type SensCourrier } from './entities/courrier.entity';
 import { CourrierDestinataire } from './entities/courrier-destinataire.entity';
 import { courrierVersContexte, resoudreDestinataireCourantCourrier } from './courrier-contexte.util';
 
-export type Bannette = 'a_traiter' | 'en_retard' | 'archives' | 'sortants' | 'en_copie' | 'clotures';
+export type Bannette = 'a_traiter' | 'a_suivre' | 'pour_information' | 'en_retard' | 'archives' | 'sortants' | 'en_copie' | 'clotures';
 
 export interface CreerCourrierData {
   sens: SensCourrier;
@@ -57,6 +57,8 @@ export interface UpdateCourrierData {
   destinataireTexte?: string | null;
   entiteDestinataireId?: string | null;
   agentDestinataireId?: string | null;
+  expediteurContactId?: string | null;
+  referenceExpediteur?: string | null;
   observations?: string | null;
 }
 
@@ -67,6 +69,51 @@ export interface AuditCourrierEntree {
   nouvelle_valeur: unknown;
   utilisateur_id: string | null;
   created_at: Date;
+}
+
+
+// --- Règles de dates (recette 2026-11) ---
+// Un courrier peut être daté d'avant sa réception (cas normal), mais aucune
+// des deux dates ne peut être future, et la réception ne peut précéder la
+// date du courrier. Tolérance de 5 minutes sur la réception (horloges des
+// postes de saisie).
+const TOLERANCE_FUTUR_MS = 5 * 60_000;
+
+function jourIso(d: Date): string {
+  return d.toISOString().slice(0, 10);
+}
+
+export function validerDatesCourrier(dateCourrier: string | null | undefined, dateReception: Date | string | null | undefined): void {
+  const maintenant = Date.now();
+  const aujourdhui = jourIso(new Date(maintenant));
+  if (dateCourrier) {
+    const jour = String(dateCourrier).slice(0, 10);
+    if (jour > aujourdhui) throw new BadRequestException('La date du courrier ne peut pas être dans le futur.');
+  }
+  if (dateReception) {
+    const reception = new Date(dateReception);
+    if (Number.isNaN(reception.getTime())) throw new BadRequestException('Date de réception invalide.');
+    if (reception.getTime() > maintenant + TOLERANCE_FUTUR_MS) {
+      throw new BadRequestException('La date de réception ne peut pas être dans le futur.');
+    }
+    if (dateCourrier && jourIso(reception) < String(dateCourrier).slice(0, 10)) {
+      throw new BadRequestException('La date de réception ne peut pas être antérieure à la date du courrier.');
+    }
+  }
+}
+
+// Recherche insensible à la casse et aux accents (sans extension unaccent).
+const ACCENTS = 'àáâãäåçèéêëìíîïñòóôõöùúûüýÿÀÁÂÃÄÅÇÈÉÊËÌÍÎÏÑÒÓÔÕÖÙÚÛÜÝ';
+const SANS_ACCENTS = 'aaaaaaceeeeiiiinooooouuuuyyAAAAAACEEEEIIIINOOOOOUUUUY';
+const sqlSansAccent = (expr: string) => `lower(translate(coalesce(${expr}, ''), '${ACCENTS}', '${SANS_ACCENTS}'))`;
+export function normaliserRecherche(texte: string): string {
+  return texte.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+}
+
+// Positionne l'auteur des écritures pour le trigger d'audit (auth.uid(),
+// migration 1794350000000) — local à la transaction en cours.
+export async function definirAuteur(manager: EntityManager, userId: string): Promise<void> {
+  await manager.query(`select set_config('app.user_id', $1, true)`, [userId]);
 }
 
 // Portage de app.can_view_courrier, app.fn_creer_courrier, app.fn_bannettes_courrier,
@@ -89,32 +136,109 @@ export class CourriersService {
 
   // --- Visibilité / écriture (portage de app.can_view_courrier, 0015) ---
 
+  // Recette 2026-11 : chacun ne voit que ce qui le concerne — plus de
+  // visibilité automatique de tous les courriers de son entité.
   async canView(courrier: Courrier, user: AuthenticatedUser): Promise<boolean> {
     if (courrier.organisationId !== user.organisationId) return false;
-    if (courrier.createdBy === user.id) return true;
-    if (user.entiteId && (courrier.entiteId === user.entiteId || courrier.entiteDestinataireId === user.entiteId)) {
-      return true;
+    // 1. Enregistré par moi, ou affecté à moi
+    if (courrier.createdBy === user.id || courrier.agentDestinataireId === user.id) return true;
+    // 2. Consultation étendue par rôle (Bureau Courrier, DG, administration…) —
+    //    la portée « personnel » ne donne PAS accès aux courriers des autres.
+    if (await this.aConsultationEtendue(user.id, courrier.entiteId)) return true;
+    // 3. Destinataire nominatif (principal ou copie)
+    const nominatif = await this.destinataires.findOne({ where: { courrierId: courrier.id, utilisateurId: user.id } });
+    if (nominatif) return true;
+    // 4. Responsable ou personne réceptrice de l'entité du courrier, d'une entité
+    //    parente, ou d'une entité mise en copie
+    const encadrement: unknown[] = await this.dataSource.query(
+      `select 1 from entites mien
+       where (mien.responsable_utilisateur_id = $2 or mien.personne_receptrice_id = $2)
+         and exists (
+           select 1 from entites cible
+           where mien.chemin OPERATOR(extensions.@>) cible.chemin
+             and (cible.id = $3::uuid or cible.id in (
+               select cd.entite_id from courrier_destinataires cd where cd.courrier_id = $1 and cd.entite_id is not null))
+         )
+       limit 1`,
+      [courrier.id, user.id, courrier.entiteId],
+    );
+    if (encadrement.length > 0) return true;
+    // 5. A déjà agi sur le circuit de ce courrier
+    if (courrier.workflowInstanceId) {
+      const participe: unknown[] = await this.dataSource.query(
+        'select 1 from workflow_historique where workflow_instance_id = $1 and utilisateur_id = $2 limit 1',
+        [courrier.workflowInstanceId, user.id],
+      );
+      if (participe.length > 0) return true;
+      // 6. Peut agir sur l'étape en cours (ex. DG à l'étape « Transmission au DG »)
+      const rows: Array<{ workflow_definition_id: string; etape_courante_id: string }> = await this.dataSource.query(
+        `select workflow_definition_id, etape_courante_id from workflow_instances
+         where id = $1 and statut_instance = 'en_cours'`,
+        [courrier.workflowInstanceId],
+      );
+      if (rows[0]) {
+        const transitions = await this.workflowEngineService.transitionsDisponibles(
+          rows[0].workflow_definition_id,
+          rows[0].etape_courante_id,
+          user.id,
+          courrier.entiteId,
+          courrierVersContexte(courrier),
+          await resoudreDestinataireCourantCourrier(courrier, this.dataSource),
+        );
+        if (transitions.length > 0) return true;
+      }
     }
-    if (courrier.agentDestinataireId === user.id) return true;
-    if (await this.authorizationService.hasPermission(user.id, 'courrier', 'consulter', courrier.entiteId)) return true;
+    return false;
+  }
 
-    const conditions: FindOptionsWhere<CourrierDestinataire>[] = [{ courrierId: courrier.id, utilisateurId: user.id }];
-    if (user.entiteId) conditions.push({ courrierId: courrier.id, entiteId: user.entiteId });
-    const destinataire = await this.destinataires.findOne({ where: conditions });
-    return !!destinataire;
+  private async aConsultationEtendue(utilisateurId: string, entiteId: string | null): Promise<boolean> {
+    return this.aPermissionEtendue(utilisateurId, 'consulter', entiteId);
+  }
+
+  // Permission sur une portée réellement étendue (organisation, entité,
+  // entité et descendants) : la portée « personnel » ne compte pas, sinon un
+  // agent ayant « courrier / modifier » pourrait agir sur tous les courriers.
+  async aPermissionEtendue(utilisateurId: string, action: string, entiteId: string | null): Promise<boolean> {
+    const rows: unknown[] = await this.dataSource.query(
+      `select 1
+       from utilisateur_roles ur
+       join permissions p on p.role_id = ur.role_id
+       join modules m on m.id = p.module_id and m.code = 'courrier'
+       join actions a on a.id = p.action_id and a.code = $3
+       left join entites ue on ue.id = ur.entite_id
+       where ur.utilisateur_id = $1
+         and (ur.date_fin is null or ur.date_fin >= current_date)
+         and (
+           p.portee = 'organisation'
+           or ($2::uuid is not null and p.portee = 'entite' and ur.entite_id = $2::uuid)
+           or ($2::uuid is not null and p.portee = 'entite_et_descendants' and ue.chemin is not null
+               and exists (select 1 from entites cible where cible.id = $2::uuid
+                           and ue.chemin OPERATOR(extensions.@>) cible.chemin))
+         )
+       limit 1`,
+      [utilisateurId, entiteId, action],
+    );
+    return rows.length > 0;
   }
 
   // Reflète courriers_update (0037) : verrouille_le n'a plus aucune exception,
   // même pour un utilisateur avec la permission 'deverrouiller' — seul
   // fn_deverrouiller_courrier peut rouvrir l'écriture (stockage, différé).
   async assertWritable(courrier: Courrier, user: AuthenticatedUser): Promise<void> {
+    if (courrier.annuleLe) {
+      throw new ConflictException('Courrier annulé — aucune modification possible');
+    }
     if (courrier.verrouilleLe) {
       throw new ConflictException('Courrier verrouillé (décharge ajoutée) — aucune modification possible');
     }
     const autorise =
       courrier.createdBy === user.id ||
-      (await this.authorizationService.hasPermission(user.id, 'courrier', 'modifier', courrier.entiteId));
+      courrier.agentDestinataireId === user.id ||
+      (await this.aPermissionEtendue(user.id, 'modifier', courrier.entiteId));
     if (!autorise) throw new ForbiddenException("Vous n'êtes pas autorisé à modifier ce courrier");
+    if (courrier.sens === 'interne' && courrier.etapeCode === 'cloture') {
+      throw new ConflictException('Note clôturée — aucune modification possible');
+    }
   }
 
   async findOne(id: string, user: AuthenticatedUser): Promise<Courrier> {
@@ -135,8 +259,12 @@ export class CourriersService {
       .andWhere('c.supprimeLe is null')
       .orderBy('c.createdAt', 'DESC');
     if (filtres.sens) qb.andWhere('c.sens = :sens', { sens: filtres.sens });
-    if (filtres.recherche) {
-      qb.andWhere('(c.objet ILIKE :recherche OR c.numero ILIKE :recherche)', { recherche: `%${filtres.recherche}%` });
+    const recherche = filtres.recherche ? normaliserRecherche(filtres.recherche) : '';
+    if (recherche) {
+      const champs = ['c.objet', 'c.numero', 'c.expediteur_nom', 'c.reference_expediteur', 'c.destinataire_texte'];
+      qb.andWhere(`(${champs.map((ch) => `${sqlSansAccent(ch)} LIKE :recherche`).join(' OR ')})`, {
+        recherche: `%${recherche}%`,
+      });
     }
     // Filtrage de visibilité appliqué en mémoire (canView reproduit has_permission
     // + délégations, non trivial à inliner dans le SELECT) — volumes attendus
@@ -160,6 +288,16 @@ export class CourriersService {
       const autorise = await this.authorizationService.hasPermission(user.id, 'courrier', 'creer', entiteId);
       if (!autorise) throw new ForbiddenException("Vous n'êtes pas autorisé à créer un courrier pour cette entité");
 
+      if (data.sens === 'entrant') {
+        if (!data.expediteurContactId && !data.expediteurNom?.trim()) {
+          throw new BadRequestException("L'expéditeur est obligatoire pour un courrier arrivé.");
+        }
+        if (!data.dateReception) {
+          throw new BadRequestException('La date de réception est obligatoire pour un courrier arrivé.');
+        }
+      }
+      validerDatesCourrier(data.dateCourrier ?? jourIso(new Date()), data.dateReception);
+
       let expediteurNom = data.expediteurNom ?? null;
       if (data.expediteurContactId) {
         const contactRows: Array<{ nom: string }> = await manager.query('select nom from contacts where id = $1', [
@@ -168,7 +306,19 @@ export class CourriersService {
         if (contactRows[0]) expediteurNom = contactRows[0].nom;
       }
 
-      const numero = await this.parametrageService.genererNumero(manager, user.organisationId, 'courrier', entiteId, null);
+      // Recette 2026-11 : les départs ont leur numérotation (DEP-…) et leur circuit
+      // (enregistrement → expédition → décharge), associés à la valeur 'sortant'
+      // de la liste courrier_sens. Repli sur la règle / le circuit par défaut.
+      let sensValeurId: string | null = null;
+      if (data.sens === 'sortant' || data.sens === 'interne') {
+        const sensRows: Array<{ id: string }> = await manager.query(
+          `select vl.id from valeurs_listes vl join listes_valeurs lv on lv.id = vl.liste_id
+           where lv.organisation_id = $1 and lv.code = 'courrier_sens' and vl.code = $2 limit 1`,
+          [user.organisationId, data.sens],
+        );
+        sensValeurId = sensRows[0]?.id ?? null;
+      }
+      const numero = await this.parametrageService.genererNumero(manager, user.organisationId, 'courrier', entiteId, sensValeurId);
 
       // Pas de p_valeur_liste_id transmis à demarrerWorkflow : le corps final de
       // fn_creer_courrier (depuis 0026) n'en passe plus non plus, malgré
@@ -178,7 +328,7 @@ export class CourriersService {
         'courrier',
         user.organisationId,
         user.id,
-        null,
+        sensValeurId,
         manager,
       );
       const instance = await manager.findOneByOrFail(WorkflowInstance, { id: workflowInstanceId });
@@ -189,6 +339,7 @@ export class CourriersService {
         if (cible) etape = cible;
       }
 
+      await definirAuteur(manager, user.id);
       const courrier = await manager.save(
         Courrier,
         manager.create(Courrier, {
@@ -277,7 +428,9 @@ export class CourriersService {
         etapePrecedenteId: etapeInitiale.id,
         etapeSuivanteId: etapeCible.id,
         utilisateurId: user.id,
-        commentaire: 'Étape initiale automatique (configuration Administration > Paramètres > Courrier)',
+        // Passage automatique à l'étape initiale configurée : pas de commentaire
+        // technique (il s'afficherait dans l'historique du circuit).
+        commentaire: null,
       }),
     );
     await manager.update(WorkflowInstance, instance.id, { etapeCouranteId: etapeCible.id, etapeCouranteDepuis: new Date() });
@@ -289,7 +442,54 @@ export class CourriersService {
   async update(id: string, patch: UpdateCourrierData, user: AuthenticatedUser): Promise<Courrier> {
     const courrier = await this.findOne(id, user);
     await this.assertWritable(courrier, user);
-    await this.courriers.update(id, patch as Parameters<typeof this.courriers.update>[1]);
+
+    if (patch.objet !== undefined && !patch.objet.trim()) throw new BadRequestException("L'objet est obligatoire.");
+    const dateCourrier = patch.dateCourrier ?? courrier.dateCourrier;
+    const dateReception = patch.dateReception !== undefined ? patch.dateReception : courrier.dateReception;
+    if (courrier.sens === 'entrant' && patch.dateReception === null) {
+      throw new BadRequestException('La date de réception est obligatoire pour un courrier arrivé.');
+    }
+    validerDatesCourrier(String(dateCourrier), dateReception);
+
+    await this.dataSource.transaction(async (manager) => {
+      const changements: Record<string, unknown> = { ...patch };
+      if (patch.expediteurContactId) {
+        const rows: Array<{ nom: string }> = await manager.query(
+          'select nom from contacts where id = $1 and organisation_id = $2',
+          [patch.expediteurContactId, user.organisationId],
+        );
+        if (!rows[0]) throw new BadRequestException('Expéditeur introuvable.');
+        changements.expediteurNom = rows[0].nom;
+      }
+      if (patch.dateReception) changements.dateReception = new Date(patch.dateReception);
+      await definirAuteur(manager, user.id);
+      await manager.update(Courrier, id, changements as Parameters<typeof manager.update<Courrier>>[2]);
+    });
+    return this.findOne(id, user);
+  }
+
+  // Annulation (recette 2026-11) : le courrier reste au registre, son
+  // workflow est clos (statut 'annulee' → sort des bannettes « à traiter »
+  // et « en retard »), plus aucune écriture n'est possible.
+  async annuler(id: string, motif: string, user: AuthenticatedUser): Promise<Courrier> {
+    const courrier = await this.findOne(id, user);
+    if (courrier.annuleLe) throw new ConflictException('Ce courrier est déjà annulé.');
+    const motifPropre = motif?.trim();
+    if (!motifPropre) throw new BadRequestException("Le motif d'annulation est obligatoire.");
+    const autorise = await this.authorizationService.hasPermission(user.id, 'courrier', 'annuler', courrier.entiteId);
+    if (!autorise) throw new ForbiddenException("Vous n'êtes pas autorisé à annuler ce courrier");
+
+    await this.dataSource.transaction(async (manager) => {
+      await definirAuteur(manager, user.id);
+      await manager.update(Courrier, id, { annuleLe: new Date(), annulePar: user.id, motifAnnulation: motifPropre });
+      if (courrier.workflowInstanceId) {
+        await manager.update(
+          WorkflowInstance,
+          { id: courrier.workflowInstanceId, statutInstance: 'en_cours' },
+          { statutInstance: 'annulee' },
+        );
+      }
+    });
     return this.findOne(id, user);
   }
 
@@ -342,7 +542,61 @@ export class CourriersService {
         );
       case 'a_traiter':
         return this.bannetteATraiter(user);
+      case 'a_suivre':
+        return this.bannetteASuivre(user);
+      case 'pour_information':
+        return this.bannettePourInformation(user);
     }
+  }
+
+  // « Pour information » : notes internes diffusées dont je suis destinataire
+  // (nominatif, ou responsable / personne réceptrice d'une entité destinataire).
+  private async bannettePourInformation(user: AuthenticatedUser): Promise<Courrier[]> {
+    const rows: Array<{ id: string }> = await this.dataSource.query(
+      `select c.id from courriers c
+       join workflow_instances wi on wi.id = c.workflow_instance_id
+       join workflow_etapes we on we.id = wi.etape_courante_id
+       where c.organisation_id = $1 and c.supprime_le is null and c.annule_le is null
+         and c.sens = 'interne' and we.type_etape <> 'initiale'
+         and exists (
+           select 1 from courrier_destinataires cd
+           left join entites e on e.id = cd.entite_id
+           where cd.courrier_id = c.id
+             and (cd.utilisateur_id = $2
+                  or (coalesce(cd.portee_diffusion, 'responsable') = 'responsable'
+                      and (e.responsable_utilisateur_id = $2 or e.personne_receptrice_id = $2)))
+         )
+       order by c.created_at desc`,
+      [user.organisationId, user.id],
+    );
+    return this.chargerEtFiltrer(rows.map((r) => r.id), user);
+  }
+
+  // « À suivre » (recette 2026-11) : courriers en cours des entités dont je suis
+  // responsable ou personne réceptrice, et de leurs sous-entités, qui ne sont pas
+  // dans ma bannette « À traiter » (donc entre les mains de quelqu'un d'autre).
+  private async bannetteASuivre(user: AuthenticatedUser): Promise<Courrier[]> {
+    const rows: Array<{ id: string }> = await this.dataSource.query(
+      `select c.id from courriers c
+       join workflow_instances wi on wi.id = c.workflow_instance_id
+       join entites ec on ec.id = c.entite_id
+       where c.organisation_id = $1 and c.supprime_le is null and c.annule_le is null
+         and wi.statut_instance = 'en_cours'
+         and exists (
+           select 1 from entites mien
+           where mien.organisation_id = $1
+             and (mien.responsable_utilisateur_id = $2 or mien.personne_receptrice_id = $2)
+             and mien.chemin OPERATOR(extensions.@>) ec.chemin
+         )
+       order by c.created_at desc`,
+      [user.organisationId, user.id],
+    );
+    if (rows.length === 0) return [];
+    const aTraiter = new Set((await this.bannetteATraiter(user)).map((c) => c.id));
+    return this.chargerEtFiltrer(
+      rows.map((r) => r.id).filter((id) => !aTraiter.has(id)),
+      user,
+    );
   }
 
   private async bannetteParEtat(user: AuthenticatedUser, condition: string): Promise<Courrier[]> {
@@ -383,15 +637,70 @@ export class CourriersService {
         courrierVersContexte(courrier),
         await resoudreDestinataireCourantCourrier(courrier, this.dataSource),
       );
-      if (transitions.length > 0) idsRetenus.push(candidat.id);
+      if (transitions.length === 0) continue;
+      // Recette 2026-11 : un courrier affecté à un autre agent, à l'étape où
+      // c'est à cet agent d'agir, relève de « À suivre » pour le responsable
+      // (qui garde la possibilité d'agir) et non de son « À traiter ».
+      if (courrier.agentDestinataireId && courrier.agentDestinataireId !== user.id) {
+        const rows: Array<{ n: number }> = await this.dataSource.query(
+          `select count(distinct workflow_transition_id)::int as n from workflow_transition_roles
+           where workflow_transition_id = any($1::uuid[]) and type_acteur = 'destinataire_courant'`,
+          [transitions.map((t) => t.id)],
+        );
+        // Toutes les actions possibles sont celles de l'agent : c'est son tour.
+        if (rows[0]?.n === transitions.length) continue;
+      }
+      idsRetenus.push(candidat.id);
     }
     return this.chargerEtFiltrer(idsRetenus, user);
   }
 
+  // v8.8.0 (lot 3) : même règle que canView, mais évaluée en lot dans la base
+  // au lieu de plusieurs requêtes par courrier. Portée organisation : tout est
+  // visible. Sinon une seule requête retient les courriers visibles par les
+  // règles 2 à 5 ; seuls les courriers restants en circuit passent par
+  // canView (règle 6 : peut agir sur l'étape en cours).
   private async filtrerVisibles(courriers: Courrier[], user: AuthenticatedUser): Promise<Courrier[]> {
+    const memeOrganisation = courriers.filter((c) => c.organisationId === user.organisationId);
+    if (memeOrganisation.length === 0) return [];
+    if (await this.aConsultationEtendue(user.id, null)) return memeOrganisation;
+
+    const lignes: Array<{ id: string }> = await this.dataSource.query(
+      `select c.id from courriers c
+       where c.id = any($1::uuid[]) and (
+         c.created_by = $2 or c.agent_destinataire_id = $2
+         or exists (
+           select 1 from utilisateur_roles ur
+           join permissions p on p.role_id = ur.role_id
+           join modules m on m.id = p.module_id and m.code = 'courrier'
+           join actions a on a.id = p.action_id and a.code = 'consulter'
+           left join entites ue on ue.id = ur.entite_id
+           where ur.utilisateur_id = $2 and (ur.date_fin is null or ur.date_fin >= current_date)
+             and c.entite_id is not null
+             and ((p.portee = 'entite' and ur.entite_id = c.entite_id)
+               or (p.portee = 'entite_et_descendants' and ue.chemin is not null and exists (
+                     select 1 from entites cible where cible.id = c.entite_id
+                       and ue.chemin OPERATOR(extensions.@>) cible.chemin))))
+         or exists (select 1 from courrier_destinataires cd where cd.courrier_id = c.id and cd.utilisateur_id = $2)
+         or exists (
+           select 1 from entites mien
+           where (mien.responsable_utilisateur_id = $2 or mien.personne_receptrice_id = $2)
+             and exists (
+               select 1 from entites cible
+               where mien.chemin OPERATOR(extensions.@>) cible.chemin
+                 and (cible.id = c.entite_id or cible.id in (
+                   select cd.entite_id from courrier_destinataires cd where cd.courrier_id = c.id and cd.entite_id is not null))))
+         or (c.workflow_instance_id is not null and exists (
+               select 1 from workflow_historique wh
+               where wh.workflow_instance_id = c.workflow_instance_id and wh.utilisateur_id = $2))
+       )`,
+      [memeOrganisation.map((c) => c.id), user.id],
+    );
+    const visibles = new Set(lignes.map((l) => l.id));
     const resultats: Courrier[] = [];
-    for (const courrier of courriers) {
-      if (await this.canView(courrier, user)) resultats.push(courrier);
+    for (const courrier of memeOrganisation) {
+      if (visibles.has(courrier.id)) resultats.push(courrier);
+      else if (courrier.workflowInstanceId && (await this.canView(courrier, user))) resultats.push(courrier);
     }
     return resultats;
   }

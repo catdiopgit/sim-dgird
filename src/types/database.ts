@@ -90,6 +90,8 @@ export type Database = {
           echeance: string | null;
           type_action: Database['public']['Enums']['type_action_courrier'] | null;
           workflow_historique_id: string | null;
+          portee_diffusion: 'responsable' | 'entite' | 'entite_et_descendants' | null;
+          destinataire_parent_id: string | null;
         };
         Insert: {
           id?: string;
@@ -103,6 +105,8 @@ export type Database = {
           echeance?: string | null;
           type_action?: Database['public']['Enums']['type_action_courrier'] | null;
           workflow_historique_id?: string | null;
+          portee_diffusion?: 'responsable' | 'entite' | 'entite_et_descendants' | null;
+          destinataire_parent_id?: string | null;
         };
         Update: {
           id?: string;
@@ -116,6 +120,8 @@ export type Database = {
           echeance?: string | null;
           type_action?: Database['public']['Enums']['type_action_courrier'] | null;
           workflow_historique_id?: string | null;
+          portee_diffusion?: 'responsable' | 'entite' | 'entite_et_descendants' | null;
+          destinataire_parent_id?: string | null;
         };
         Relationships: [];
       };
@@ -281,6 +287,9 @@ export type Database = {
           created_at: string;
           updated_at: string;
           supprime_le: string | null;
+          annule_le: string | null;
+          annule_par: string | null;
+          motif_annulation: string | null;
         };
         Insert: {
           id?: string;
@@ -317,6 +326,9 @@ export type Database = {
           created_at?: string;
           updated_at?: string;
           supprime_le?: string | null;
+          annule_le?: string | null;
+          annule_par?: string | null;
+          motif_annulation?: string | null;
         };
         Update: {
           id?: string;
@@ -353,6 +365,9 @@ export type Database = {
           created_at?: string;
           updated_at?: string;
           supprime_le?: string | null;
+          annule_le?: string | null;
+          annule_par?: string | null;
+          motif_annulation?: string | null;
         };
         Relationships: [];
       };
@@ -455,7 +470,25 @@ export type Database = {
           mots_cles: string[];
           version_courante_id: string | null;
           confidentialite_valeur_id: string | null;
-          duree_conservation_mois: number | null;
+          date_document: string;
+          sort_final: 'V' | 'T' | 'D' | null;
+          date_echeance_dua: string | null;
+          date_depart_saisie: string | null;
+          regle_source_id: string | null;
+          point_depart: 'date_document' | 'fin_annee' | 'cloture' | 'fin_validite' | 'depart_agent' | null;
+          age_courant: number | null;
+          age_intermediaire: number | null;
+          date_fin_age_courant: string | null;
+          statut_conservation: 'actif' | 'verse' | 'trie' | 'detruit';
+          statut_conservation_le: string | null;
+          statut_conservation_par: string | null;
+          commentaire_conservation: string | null;
+          gel: boolean;
+          motif_gel: string | null;
+          gel_le: string | null;
+          gel_par: string | null;
+          alerte_preavis_le: string | null;
+          alerte_echue_le: string | null;
           date_versement: string;
           date_archivage: string | null;
           created_by: string | null;
@@ -482,7 +515,19 @@ export type Database = {
           mots_cles?: string[];
           version_courante_id?: string | null;
           confidentialite_valeur_id?: string | null;
-          duree_conservation_mois?: number | null;
+          date_document?: string;
+          sort_final?: 'V' | 'T' | 'D' | null;
+          date_depart_saisie?: string | null;
+          statut_conservation?: 'actif' | 'verse' | 'trie' | 'detruit';
+          statut_conservation_le?: string | null;
+          statut_conservation_par?: string | null;
+          commentaire_conservation?: string | null;
+          gel?: boolean;
+          motif_gel?: string | null;
+          gel_le?: string | null;
+          gel_par?: string | null;
+          alerte_preavis_le?: string | null;
+          alerte_echue_le?: string | null;
           date_versement?: string;
           date_archivage?: string | null;
           created_by?: string | null;
@@ -509,7 +554,19 @@ export type Database = {
           mots_cles?: string[];
           version_courante_id?: string | null;
           confidentialite_valeur_id?: string | null;
-          duree_conservation_mois?: number | null;
+          date_document?: string;
+          sort_final?: 'V' | 'T' | 'D' | null;
+          date_depart_saisie?: string | null;
+          statut_conservation?: 'actif' | 'verse' | 'trie' | 'detruit';
+          statut_conservation_le?: string | null;
+          statut_conservation_par?: string | null;
+          commentaire_conservation?: string | null;
+          gel?: boolean;
+          motif_gel?: string | null;
+          gel_le?: string | null;
+          gel_par?: string | null;
+          alerte_preavis_le?: string | null;
+          alerte_echue_le?: string | null;
           date_versement?: string;
           date_archivage?: string | null;
           created_by?: string | null;
@@ -534,7 +591,17 @@ export type Database = {
           redacteur_id: string | null;
           created_at: string;
           updated_at: string;
+          date_debut_extreme: string | null;
+          date_fin_extreme: string | null;
+          code_archivage: string | null;
+          soumis_le: string | null;
+          classe_le: string | null;
+          archive_le: string | null;
           supprime_le: string | null;
+          renvoi_motif: string | null;
+          renvoye_le: string | null;
+          renvoye_par: string | null;
+          archive_par: string | null;
         };
         Insert: {
           id?: string;
@@ -635,6 +702,8 @@ export type Database = {
           sigle: string | null;
           responsable_utilisateur_id: string | null;
           personne_receptrice_id: string | null;
+          receptrice_peut_affecter: boolean;
+          sur_fiche_exploitation: boolean;
           chemin: unknown | null;
           niveau: number;
           ordre: number;
@@ -652,6 +721,8 @@ export type Database = {
           sigle?: string | null;
           responsable_utilisateur_id?: string | null;
           personne_receptrice_id?: string | null;
+          receptrice_peut_affecter?: boolean;
+          sur_fiche_exploitation?: boolean;
           chemin?: unknown | null;
           niveau?: number;
           ordre?: number;
@@ -669,6 +740,8 @@ export type Database = {
           sigle?: string | null;
           responsable_utilisateur_id?: string | null;
           personne_receptrice_id?: string | null;
+          receptrice_peut_affecter?: boolean;
+          sur_fiche_exploitation?: boolean;
           chemin?: unknown | null;
           niveau?: number;
           ordre?: number;
@@ -759,6 +832,8 @@ export type Database = {
           categorie_id: string | null;
           chemin: unknown | null;
           niveau: number;
+          ordre: number;
+          actif: boolean;
           icone: string | null;
           couleur: string | null;
           created_by: string | null;
@@ -1842,7 +1917,7 @@ export type Database = {
           id?: string;
           organisation_id: string;
           entite_id: string;
-          code: string;
+          code?: string;
           nom: string;
           description?: string | null;
           responsable_id?: string | null;
@@ -2243,6 +2318,9 @@ export type Database = {
           photo_url: string | null;
           statut: string;
           date_entree: string | null;
+          doit_changer_mot_de_passe?: boolean;
+          verrouille_jusqua?: string | null;
+          mot_de_passe_modifie_le?: string | null;
           created_at: string;
           updated_at: string;
         };
@@ -2626,6 +2704,7 @@ export type Database = {
           duree: number;
           unite_duree: 'jour' | 'semaine' | 'mois';
           obligatoire: boolean;
+          responsable: string | null;
           actif: boolean;
           created_at: string;
           updated_at: string;
@@ -2639,6 +2718,7 @@ export type Database = {
           duree?: number;
           unite_duree?: 'jour' | 'semaine' | 'mois';
           obligatoire?: boolean;
+          responsable?: string | null;
           actif?: boolean;
           created_at?: string;
           updated_at?: string;
@@ -2652,6 +2732,7 @@ export type Database = {
           duree?: number;
           unite_duree?: 'jour' | 'semaine' | 'mois';
           obligatoire?: boolean;
+          responsable?: string | null;
           actif?: boolean;
           created_at?: string;
           updated_at?: string;
@@ -2683,7 +2764,7 @@ export type Database = {
           id?: string;
           organisation_id?: string;
           entite_id: string;
-          reference: string;
+          reference?: string;
           objet: string;
           description?: string | null;
           type_marche_id: string;
@@ -2732,6 +2813,7 @@ export type Database = {
           duree_prevue: number;
           unite_duree: 'jour' | 'semaine' | 'mois';
           obligatoire: boolean;
+          responsable: string | null;
           date_debut_prevue: string | null;
           date_fin_prevue: string | null;
           date_debut_reelle: string | null;
@@ -2750,6 +2832,7 @@ export type Database = {
           duree_prevue: number;
           unite_duree?: 'jour' | 'semaine' | 'mois';
           obligatoire?: boolean;
+          responsable?: string | null;
           date_debut_prevue?: string | null;
           date_fin_prevue?: string | null;
           date_debut_reelle?: string | null;
@@ -2768,6 +2851,7 @@ export type Database = {
           duree_prevue?: number;
           unite_duree?: 'jour' | 'semaine' | 'mois';
           obligatoire?: boolean;
+          responsable?: string | null;
           date_debut_prevue?: string | null;
           date_fin_prevue?: string | null;
           date_debut_reelle?: string | null;
@@ -2884,7 +2968,8 @@ export type Database = {
         | 'utilisateur'
         | 'responsable_entite_courante'
         | 'superieur_hierarchique_courant'
-        | 'destinataire_courant';
+        | 'destinataire_courant'
+        | 'receptrice_deleguee_entite_courante';
     };
     CompositeTypes: Record<string, never>;
   };

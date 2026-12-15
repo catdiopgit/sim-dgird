@@ -1,8 +1,6 @@
 import {
-  Bell,
   ChevronDown,
   ChevronRight,
-  Compass,
   FolderOpen,
   Gavel,
   KanbanSquare,
@@ -17,6 +15,7 @@ import {
   Sun,
   X,
   type LucideIcon,
+  KeyRound,
 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { Link, Outlet, useLocation, useNavigate } from 'react-router-dom';
@@ -36,8 +35,10 @@ import { useBannetteCourriers } from '../hooks/courrier/useCourriers';
 import { useEcheancesProchaines } from '../hooks/dashboard/useEcheancesProchaines';
 import { useAuth } from '../hooks/useAuth';
 import { useProfile } from '../hooks/useProfile';
+import { useAccesAdministration } from '../hooks/administration/useAccesAdministration';
 import { cn } from '../lib/utils';
 import { PeriodSelector } from '../modules/dashboard/PeriodSelector';
+import { NotificationsMenu } from './NotificationsMenu';
 import { usePeriodeStore } from '../modules/dashboard/usePeriodeStore';
 import { useUiPreferences } from '../stores/uiPreferences';
 
@@ -55,7 +56,6 @@ const navSections: { titre: string; items: NavItem[] }[] = [
       { key: '/courriers', label: 'Courriers', icon: Mail },
       { key: '/ged', label: 'GED', icon: FolderOpen },
       { key: '/projets', label: 'Projets', icon: KanbanSquare },
-      ...(env.missionsEnabled ? [{ key: '/missions', label: 'Missions', icon: Compass }] : []),
       ...(env.marchesEnabled ? [{ key: '/marches', label: 'Marchés', icon: Gavel }] : []),
     ],
   },
@@ -71,6 +71,7 @@ export function AppShell() {
   const navigate = useNavigate();
   const { user, signOut } = useAuth();
   const { profile, can } = useProfile();
+  const accesAdministration = useAccesAdministration();
   const { sidebarCollapsed, toggleSidebar, themeMode, toggleThemeMode } = useUiPreferences();
   const { periode, setPeriode } = usePeriodeStore();
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -142,7 +143,14 @@ export function AppShell() {
           </div>
 
           <nav className="flex-1 space-y-6 overflow-y-auto px-3 py-4" aria-label="Navigation principale">
-            {navSections.map((section) => (
+            {navSections
+              .map((section) => ({
+                ...section,
+                // v8.6.4 : Administration seulement pour qui y a une rubrique ouverte.
+                items: section.items.filter((i) => i.key !== '/administration' || accesAdministration.visible),
+              }))
+              .filter((section) => section.items.length > 0)
+              .map((section) => (
               <div key={section.titre}>
                 {!replie && (
                   <div className="mb-2 px-3 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
@@ -255,20 +263,7 @@ export function AppShell() {
 
             {estTableauDeBord && <PeriodSelector periode={periode} onChange={setPeriode} />}
 
-            <Button
-              variant="ghost"
-              size="icon"
-              className="relative"
-              aria-label={nombreAlertes > 0 ? `${nombreAlertes} échéance(s) dépassée(s)` : 'Aucune alerte'}
-              title={nombreAlertes > 0 ? `${nombreAlertes} échéance(s) dépassée(s)` : 'Aucune alerte'}
-            >
-              <Bell className="size-[18px]" strokeWidth={1.75} />
-              {nombreAlertes > 0 && (
-                <span className="absolute right-1 top-1 grid h-4 min-w-4 place-items-center rounded-full bg-crit px-1 text-[10px] font-bold tabular-nums text-white">
-                  {nombreAlertes}
-                </span>
-              )}
-            </Button>
+            <NotificationsMenu echeancesDepassees={nombreAlertes} />
 
             <Button
               variant="ghost"
@@ -300,6 +295,10 @@ export function AppShell() {
                   <div className="truncate text-[12px] text-muted-foreground">{user?.email}</div>
                 </div>
                 <DropdownMenuSeparator />
+                <DropdownMenuItem onSelect={() => navigate('/mon-compte/mot-de-passe')}>
+                  <KeyRound />
+                  Changer mon mot de passe
+                </DropdownMenuItem>
                 <DropdownMenuItem variant="destructive" onSelect={seDeconnecter}>
                   <LogOut />
                   Se déconnecter

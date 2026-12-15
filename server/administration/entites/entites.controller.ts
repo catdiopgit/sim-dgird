@@ -1,5 +1,7 @@
-import { Body, Controller, Delete, Get, Param, Patch, Post, Query, UseGuards } from '@nestjs/common';
-import { IsBoolean, IsOptional, IsString, IsUUID } from 'class-validator';
+import { Body, Controller, Delete, ForbiddenException, Get, Param, Patch, Post, UseGuards } from '@nestjs/common';
+import { CurrentUser } from '../../common/decorators/current-user.decorator';
+import type { AuthenticatedUser } from '../../auth/strategies/jwt.strategy';
+import { IsBoolean, IsInt, IsOptional, IsString, IsUUID, Min } from 'class-validator';
 import { PermissionsGuard } from '../permissions/permissions.guard';
 import { RequirePermission } from '../permissions/require-permission.decorator';
 import { EntitesService } from './entites.service';
@@ -12,7 +14,11 @@ class UpsertEntiteDto {
   @IsOptional() @IsString() libelle?: string;
   @IsOptional() @IsString() sigle?: string | null;
   @IsOptional() @IsUUID() responsableUtilisateurId?: string | null;
+  @IsOptional() @IsUUID() personneReceptriceId?: string | null;
+  @IsOptional() @IsBoolean() receptricePeutAffecter?: boolean;
   @IsOptional() @IsBoolean() actif?: boolean;
+  @IsOptional() @IsInt() @Min(0) ordre?: number;
+  @IsOptional() @IsBoolean() surFicheExploitation?: boolean;
 }
 
 class CreateTypeEntiteDto {
@@ -31,15 +37,18 @@ class UpdateTypeEntiteDto {
 export class EntitesController {
   constructor(private readonly entitesService: EntitesService) {}
 
+  // Référentiel en lecture, nécessaire à tous les utilisateurs (formulaires et
+  // fiches courrier) : pas de permission « administration », mais toujours
+  // limité à l'organisation de l'utilisateur connecté (recette 2026-11).
   @Get()
-  @RequirePermission('administration', 'consulter')
-  findByOrganisation(@Query('organisationId') organisationId: string) {
+  findByOrganisation(@CurrentUser() user: AuthenticatedUser) {
+    const organisationId = user.organisationId;
     return this.entitesService.findByOrganisation(organisationId);
   }
 
   @Get('types')
-  @RequirePermission('administration', 'consulter')
-  listTypeEntites(@Query('organisationId') organisationId: string) {
+  listTypeEntites(@CurrentUser() user: AuthenticatedUser) {
+    const organisationId = user.organisationId;
     return this.entitesService.listTypeEntites(organisationId);
   }
 
@@ -50,8 +59,9 @@ export class EntitesController {
   }
 
   @Get(':id')
-  @RequirePermission('administration', 'consulter')
-  findOne(@Param('id') id: string) {
+  async findOne(@Param('id') id: string, @CurrentUser() user: AuthenticatedUser) {
+    const entite = await this.entitesService.findOne(id);
+    if (entite.organisationId !== user.organisationId) throw new ForbiddenException('Entité hors de votre organisation');
     return this.entitesService.findOne(id);
   }
 

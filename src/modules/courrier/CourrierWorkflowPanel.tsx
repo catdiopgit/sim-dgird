@@ -13,17 +13,33 @@ import {
   useWorkflowEtapes,
   useWorkflowHistorique,
   useWorkflowInstance,
+  useWorkflowTransitionsCourrier,
 } from '../../hooks/courrier/useWorkflow';
 import { cn } from '../../lib/utils';
 import type { Courrier } from '../../services/courrier/courriers';
 import type { TransitionDisponible, TypeActionCourrier } from '../../services/courrier/workflow';
 import { fr } from '../../utils/dateFr';
 import { CourrierActionWorkflowModal } from './CourrierActionWorkflowModal';
+import { CourrierTransitionModal } from './CourrierTransitionModal';
 
 interface Props {
   courrier: Courrier;
   organisationId: string;
 }
+
+// Titre de l'historique : l'action réalisée plutôt que l'étape d'arrivée.
+const TITRE_PAR_CODE: Record<string, string> = {
+  expedier: 'Expédié',
+  diffuser: 'Diffusé aux destinataires',
+  'cloturer-note': 'Note clôturée',
+  enregistrer: 'Transmis au DG',
+  imputer: 'Imputé',
+  affecter: 'Affecté',
+  traiter: 'Traité et soumis au responsable',
+  validerdr: 'Soumis au responsable',
+  'valider-cloturer': 'Validé et clôturé',
+  'demander-correction': 'Correction demandée',
+};
 
 const LIBELLE_TYPE_ACTION: Record<TypeActionCourrier, string> = {
   imputation: 'Imputation',
@@ -32,9 +48,18 @@ const LIBELLE_TYPE_ACTION: Record<TypeActionCourrier, string> = {
   redirection: 'Redirection',
 };
 
+// Commentaires techniques écrits automatiquement par le serveur : sans intérêt
+// pour l'utilisateur, ils ne sont pas affichés dans l'historique du circuit.
+// Les commentaires saisis par les utilisateurs (instructions, motifs) le restent.
+const COMMENTAIRES_SYSTEME = new Set([
+  'Démarrage du workflow',
+  'Étape initiale automatique (configuration Administration > Paramètres > Courrier)',
+]);
+
 export function CourrierWorkflowPanel({ courrier, organisationId }: Props) {
   const { data: instance, isLoading: chargementInstance } = useWorkflowInstance(courrier.id);
   const { data: etapes } = useWorkflowEtapes(instance?.workflow_definition_id);
+  const { data: transitions } = useWorkflowTransitionsCourrier(instance?.workflow_definition_id);
   const { data: historique, isLoading: chargementHistorique } = useWorkflowHistorique(courrier.id);
   const { data: utilisateurs } = useUtilisateursOptions(organisationId);
   const { data: entites } = useEntites(organisationId);
@@ -50,8 +75,16 @@ export function CourrierWorkflowPanel({ courrier, organisationId }: Props) {
   const { data: actionsHistorique } = useHistoriqueActions(courrier.id, historiqueIds);
 
   const [actionOuverte, setActionOuverte] = useState<TransitionDisponible | null>(null);
+  const [transitionOuverte, setTransitionOuverte] = useState<TransitionDisponible | null>(null);
 
   const etapeParId = useMemo(() => new Map((etapes ?? []).map((e) => [e.id, e])), [etapes]);
+  const titreTransition = useMemo(
+    () =>
+      new Map(
+        (transitions ?? []).map((t) => [t.id, TITRE_PAR_CODE[t.code] ?? t.libelle_action ?? null] as const),
+      ),
+    [transitions],
+  );
   const utilisateurParId = useMemo(
     () => new Map((utilisateurs ?? []).map((u) => [u.id, `${u.prenom} ${u.nom}`])),
     [utilisateurs],
@@ -125,6 +158,16 @@ export function CourrierWorkflowPanel({ courrier, organisationId }: Props) {
                         <Button key={t.transition_id} variant={i === 0 ? 'default' : 'outline'} onClick={() => setActionOuverte(t)}>
                           {t.libelle_action}
                         </Button>
+                      ) : courrier.sens === 'entrant' || courrier.sens === 'sortant' || courrier.sens === 'interne' ? (
+                        // Recette 2026-11 : compte rendu / motif et fichiers Word-PDF.
+                        <Button
+                          key={t.transition_id}
+                          variant={i === 0 ? 'default' : 'outline'}
+                          disabled={executer.isPending}
+                          onClick={() => setTransitionOuverte(t)}
+                        >
+                          {t.libelle_action}
+                        </Button>
                       ) : (
                         <Confirmation
                           key={t.transition_id}
@@ -168,11 +211,21 @@ export function CourrierWorkflowPanel({ courrier, organisationId }: Props) {
                         // pour un courrier départ), soit une clôture (ex. décharge, cf.
                         // fn_ajouter_decharge_courrier) où le commentaire porte le libellé de
                         // l'événement puisque l'étape n'a pas changé.
-                        !h.transition_id && !h.etape_precedente_id && courrier.sens === 'sortant'
-                        ? 'Enregistrement courrier départ'
-                        : !h.transition_id && h.commentaire
+                        !h.transition_id && !h.etape_precedente_id
+                        ? courrier.sens === 'sortant'
+                          ? 'Enregistrement courrier départ'
+                          : courrier.sens === 'interne'
+                            ? 'Enregistrement de la note interne'
+                            : 'Enregistrement du courrier'
+                        : !h.transition_id && h.commentaire && !COMMENTAIRES_SYSTEME.has(h.commentaire)
                           ? h.commentaire
-                          : (etapeParId.get(h.etape_suivante_id)?.libelle ?? h.etape_suivante_id);
+                          : ((h.transition_id ? titreTransition.get(h.transition_id) : null) ??
+                            etapeParId.get(h.etape_suivante_id)?.libelle ??
+                            h.etape_suivante_id);
+                    const pourLeCompteDe =
+                      principal && h.commentaire?.startsWith('Pour le compte de ')
+                        ? h.commentaire.split('\n')[0]
+                        : null;
                     const auteur = h.utilisateur_id ? utilisateurParId.get(h.utilisateur_id) : undefined;
 
                     return (
@@ -198,10 +251,11 @@ export function CourrierWorkflowPanel({ courrier, organisationId }: Props) {
                             )}
                             {principal.echeance && <div>Échéance : {fr(principal.echeance).format('D MMMM YYYY')}</div>}
                             {principal.instruction && <div className="italic">« {principal.instruction} »</div>}
+                            {pourLeCompteDe && <div>{pourLeCompteDe}</div>}
                           </div>
                         )}
-                        {!principal && h.transition_id && h.commentaire && (
-                          <div className="mt-1 text-[13px] italic text-muted-foreground">« {h.commentaire} »</div>
+                        {!principal && h.transition_id && h.commentaire && !COMMENTAIRES_SYSTEME.has(h.commentaire) && (
+                          <div className="mt-1 whitespace-pre-line text-[13px] italic text-muted-foreground">« {h.commentaire} »</div>
                         )}
                         <div className="mt-1 text-[12px] text-muted-foreground">
                           {fr(h.date_action).format('D MMM YYYY à HH:mm')}
@@ -217,6 +271,7 @@ export function CourrierWorkflowPanel({ courrier, organisationId }: Props) {
         )}
       </CardContent>
 
+      <CourrierTransitionModal courrier={courrier} transition={transitionOuverte} onClose={() => setTransitionOuverte(null)} />
       {actionOuverte && (
         <CourrierActionWorkflowModal
           open={actionOuverte !== null}

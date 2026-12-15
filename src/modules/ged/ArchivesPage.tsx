@@ -1,4 +1,4 @@
-import { Archive, FolderTree } from 'lucide-react';
+import { CalendarClock, FolderTree } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Button } from '../../components/ui/button';
@@ -12,14 +12,15 @@ import { ArchivesToolbar, type TriArchives, type VueArchives } from './ArchivesT
 import { ArchivesTreePanel } from './ArchivesTreePanel';
 import { DocumentPreviewModal } from './DocumentPreviewModal';
 
-// Explorateur documentaire "Archives" (GED V2, refonte inspirée de Google
-// Drive) : plan de classement à gauche (navigation seule, aucune gestion —
-// cf. Administration > Paramétrage et le panneau Classement), contenu du
-// dossier sélectionné à droite (sous-dossiers puis documents en cartes),
-// recherche globale, prévisualisation et téléchargement tracés.
+// Explorateur documentaire "Archives" : plan de classement à gauche (séries
+// et rubriques, navigation seule), contenu de la rubrique sélectionnée à droite
+// (sous-rubriques puis documents), recherche globale, prévisualisation et
+// téléchargement tracés. Refonte GED, lot 4 : les versements ne sont plus des
+// dossiers du plan ; le versement d'origine s'affiche sur chaque document et
+// sert de filtre.
 export function ArchivesPage() {
-  const navigate = useNavigate();
   const { profile, can } = useProfile();
+  const navigate = useNavigate();
   const organisationId = profile?.organisation_id;
 
   const { data: dossiers } = useDossiers(organisationId);
@@ -27,6 +28,7 @@ export function ArchivesPage() {
   const [dossierSelectionneId, setDossierSelectionneId] = useState<string | null>(null);
   const [saisie, setSaisie] = useState('');
   const [texteRecherche, setTexteRecherche] = useState('');
+  const [versementId, setVersementId] = useState<string | null>(null);
   const [vue, setVue] = useState<VueArchives>('grille');
   const [tri, setTri] = useState<TriArchives>('nom');
   const [documentAffiche, setDocumentAffiche] = useState<Document | null>(null);
@@ -67,12 +69,13 @@ export function ArchivesPage() {
               <FolderTree className="text-muted-foreground" />
               Dossiers
             </Button>
-            {can('ged', 'consulter') && (
-              <Button variant="outline" onClick={() => navigate('/ged/archivage')}>
-                <Archive className="text-muted-foreground" />
-                Archivage
+            {can('ged', 'archiver') && (
+              <Button variant="outline" onClick={() => navigate('/ged/echeancier')}>
+                <CalendarClock className="text-muted-foreground" />
+                Échéancier
               </Button>
             )}
+            {/* Archivage annuel : livré en v8.7. */}
           </>
         }
       />
@@ -81,12 +84,20 @@ export function ArchivesPage() {
         <aside
           className={`${arbreMobileOuvert ? 'block' : 'hidden'} rounded-xl border border-border bg-card p-2 lg:sticky lg:top-24 lg:block lg:max-h-[calc(100svh-8rem)] lg:overflow-y-auto`}
         >
-          <ArchivesTreePanel organisationId={organisationId} dossierSelectionneId={dossierSelectionneId} onSelectionner={naviguer} />
+          <ArchivesTreePanel
+            organisationId={organisationId}
+            dossierSelectionneId={dossierSelectionneId}
+            versementId={versementId}
+            onSelectionner={naviguer}
+          />
         </aside>
 
         <div className="min-w-0 space-y-4">
           <ArchivesToolbar
+            organisationId={organisationId}
             dossiers={dossiers ?? []}
+            versementId={versementId}
+            onChangeVersement={setVersementId}
             dossierSelectionneId={dossierSelectionneId}
             onNaviguer={naviguer}
             texteRecherche={saisie}
@@ -100,6 +111,7 @@ export function ArchivesPage() {
           <ArchivesContent
             organisationId={organisationId}
             dossierSelectionneId={dossierSelectionneId}
+            versementId={versementId}
             onNaviguerDossier={(id) => setDossierSelectionneId(id)}
             texteRecherche={texteRecherche}
             vue={vue}

@@ -3,7 +3,7 @@ import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
-import { DataSource, Repository } from 'typeorm';
+import { DataSource, EntityManager, Repository } from 'typeorm';
 import type { AuthenticatedUser } from '../auth/strategies/jwt.strategy';
 import { AuthorizationService } from '../administration/permissions/authorization.service';
 import { getStorageRoot } from '../config/storage.config';
@@ -11,6 +11,7 @@ import { WorkflowHistorique } from '../workflow/entities/workflow-historique.ent
 import { Courrier } from './entities/courrier.entity';
 import { CourrierPieceJointe } from './entities/courrier-piece-jointe.entity';
 import { CourriersService } from './courriers.service';
+import { NotificationsService } from '../notifications/notifications.service';
 
 export interface FichierEntrant {
   buffer: Buffer;
@@ -39,6 +40,7 @@ export class CourrierStorageService {
     @InjectDataSource() private readonly dataSource: DataSource,
     private readonly authorizationService: AuthorizationService,
     private readonly courriersService: CourriersService,
+    private readonly notificationsService: NotificationsService,
   ) {}
 
   async listByCourrier(courrierId: string, user: AuthenticatedUser): Promise<CourrierPieceJointe[]> {
@@ -61,7 +63,7 @@ export class CourrierStorageService {
         this.piecesJointes.create({
           courrierId,
           storagePath,
-          nomFichier: this.nomSanitise(fichier.originalname),
+          nomFichier: await this.nomNormalise(courrier, fichier.originalname, estScan ? 'principal' : 'pj'),
           tailleOctets: fichier.size,
           typeMime: fichier.mimetype || null,
           estScan,
@@ -114,8 +116,22 @@ export class CourrierStorageService {
 
       const autorise =
         courrier.createdBy === user.id ||
-        (await this.authorizationService.hasPermission(user.id, 'courrier', 'modifier', courrier.entiteId));
+        (await this.courriersService.aPermissionEtendue(user.id, 'modifier', courrier.entiteId));
       if (!autorise) throw new ForbiddenException("Vous n'êtes pas autorisé à ajouter une décharge à ce courrier");
+
+      // Circuit départ : la décharge suppose le courrier expédié.
+      if (courrier.workflowInstanceId) {
+        const etapes: Array<{ a_expedie: boolean; code: string | null }> = await manager.query(
+          `select exists (select 1 from workflow_etapes e where e.workflow_definition_id = wi.workflow_definition_id and e.code = 'expedie') as a_expedie,
+                  ec.code
+           from workflow_instances wi join workflow_etapes ec on ec.id = wi.etape_courante_id
+           where wi.id = $1`,
+          [courrier.workflowInstanceId],
+        );
+        if (etapes[0]?.a_expedie && etapes[0].code !== 'expedie') {
+          throw new BadRequestException("Le courrier doit d'abord être expédié avant d'y joindre la décharge");
+        }
+      }
 
       const storagePath = await this.ecrireFichier(courrierId, fichier);
       await manager.save(
@@ -123,7 +139,7 @@ export class CourrierStorageService {
         manager.create(CourrierPieceJointe, {
           courrierId,
           storagePath,
-          nomFichier: this.nomSanitise(fichier.originalname),
+          nomFichier: await this.nomNormalise(courrier, fichier.originalname, 'decharge', manager),
           tailleOctets: fichier.size,
           typeMime: fichier.mimetype || null,
           estDecharge: true,
@@ -148,6 +164,23 @@ export class CourrierStorageService {
           [courrier.workflowInstanceId],
         );
         const etapeCouranteId = rows[0]?.etape_courante_id;
+        // Circuit départ : passage à l'étape finale « Clôturé » quand elle existe.
+        const finales: Array<{ id: string; code: string; libelle: string }> = etapeCouranteId
+          ? await manager.query(
+              `select e.id, e.code, e.libelle from workflow_etapes e
+               join workflow_instances wi on wi.workflow_definition_id = e.workflow_definition_id
+               where wi.id = $1 and e.type_etape = 'finale' order by e.ordre limit 1`,
+              [courrier.workflowInstanceId],
+            )
+          : [];
+        const finale = finales[0];
+        if (finale) {
+          await manager.query('update workflow_instances set etape_courante_id = $2, etape_courante_depuis = now() where id = $1', [
+            courrier.workflowInstanceId,
+            finale.id,
+          ]);
+          await manager.update(Courrier, courrierId, { etapeCode: finale.code, etapeLibelle: finale.libelle });
+        }
         if (etapeCouranteId) {
           await manager.save(
             WorkflowHistorique,
@@ -157,19 +190,36 @@ export class CourrierStorageService {
               // Marqueur "même étape" (pas une vraie transition) — fidèle à
               // fn_ajouter_decharge_courrier, uniquement pour la trace d'audit.
               etapePrecedenteId: etapeCouranteId,
-              etapeSuivanteId: etapeCouranteId,
+              etapeSuivanteId: finale?.id ?? etapeCouranteId,
               utilisateurId: user.id,
               commentaire: 'Décharge ajoutée — courrier clôturé',
             }),
           );
           const courrierApres = await manager.findOneByOrFail(Courrier, { id: courrierId });
-          await this.courriersService.notifierDestinatairesCourrier(
-            manager,
-            courrierId,
-            `Courrier clôturé : ${courrierApres.numero || courrierApres.objet}`,
-            'Décharge ajoutée — le courrier est désormais clôturé.',
-            user.id,
+          // Recette 2026-11 : l'entité traitante (responsable + personne réceptrice)
+          // est prévenue de la décharge ; l'e-mail suit via le service d'envoi
+          // des notifications dès que la messagerie est paramétrée.
+          const auteur: Array<{ nom: string }> = await manager.query(
+            "select prenom || ' ' || nom as nom from utilisateurs where id = $1",
+            [user.id],
           );
+          const destinataires: Array<{ id: string }> = await manager.query(
+            `select distinct u.id from entites e
+             join utilisateurs u on u.id in (e.responsable_utilisateur_id, e.personne_receptrice_id)
+             where e.id = $1::uuid and u.id <> $2::uuid`,
+            [courrierApres.entiteId, user.id],
+          );
+          const moduleRows: Array<{ id: string }> = await manager.query("select id from modules where code = 'courrier'");
+          for (const d of destinataires) {
+            await this.notificationsService.notifier(manager, {
+              destinataireId: d.id,
+              moduleId: moduleRows[0]?.id ?? null,
+              titre: `Décharge reçue : ${courrierApres.numero || courrierApres.objet}`,
+              message: `${courrierApres.objet}\nDécharge ajoutée par ${auteur[0]?.nom ?? '—'} — le courrier est clôturé.`,
+              objetModule: 'courrier',
+              objetId: courrierId,
+            });
+          }
         }
       }
 
@@ -223,7 +273,7 @@ export class CourrierStorageService {
   // --- Disque ---
 
   private async ecrireFichier(courrierId: string, fichier: FichierEntrant): Promise<string> {
-    const relatif = `${courrierId}/${randomUUID()}-${this.nomSanitise(fichier.originalname)}`;
+    const relatif = `${courrierId}/${randomUUID()}-${this.nomDisque(fichier.originalname)}`;
     const absolu = this.resoudreCheminSecurise(relatif);
     await fs.mkdir(path.dirname(absolu), { recursive: true });
     await fs.writeFile(absolu, fichier.buffer);
@@ -250,8 +300,48 @@ export class CourrierStorageService {
     return absolu;
   }
 
+  // Multer/busboy décode le nom de fichier en latin1 : on le ré-interprète en
+  // UTF-8 (« Présentation » et non « PrÃ©sentation »), puis on garde les lettres
+  // accentuées pour l'affichage. Le chemin disque, lui, reste en ASCII.
+  private nomOrigine(nom: string): string {
+    const recode = Buffer.from(nom, 'latin1').toString('utf8');
+    return recode.includes('�') ? nom : recode;
+  }
+
+  // Recette 2026-11 : nommage normalisé à partir du numéro du courrier,
+  // « / » remplacés par « _ » : 00002_MI_DGIRD_DPRRA_Principal.pdf,
+  // …_PJ1.pdf, …_PJ2.docx, …_DC1.pdf. L'extension d'origine est conservée.
+  private async nomNormalise(
+    courrier: Courrier,
+    nomOriginal: string,
+    nature: 'principal' | 'pj' | 'decharge',
+    manager?: EntityManager,
+  ): Promise<string> {
+    const ext = path.extname(this.nomOrigine(nomOriginal)).toLowerCase().replace(/[^.a-z0-9]/g, '');
+    const base = (courrier.numero || courrier.id).replace(/[\\/]+/g, '_').replace(/[^\w.\-]+/g, '_');
+    if (nature === 'principal') return `${base}_Principal${ext}`;
+    const runner = manager ?? this.dataSource.manager;
+    const rows: Array<{ n: number }> = await runner.query(
+      nature === 'decharge'
+        ? 'select count(*)::int as n from courrier_pieces_jointes where courrier_id = $1 and est_decharge'
+        : 'select count(*)::int as n from courrier_pieces_jointes where courrier_id = $1 and not est_decharge and not est_scan',
+      [courrier.id],
+    );
+    return `${base}_${nature === 'decharge' ? 'DC' : 'PJ'}${(rows[0]?.n ?? 0) + 1}${ext}`;
+  }
+
   private nomSanitise(nom: string): string {
-    const base = path.basename(nom).replace(/[^\w.\- ]+/g, '_').trim();
+    const base = path.basename(this.nomOrigine(nom)).replace(/[^\p{L}\p{N}._\- ()]+/gu, '_').trim();
+    return base.slice(0, 200) || 'fichier';
+  }
+
+  private nomDisque(nom: string): string {
+    const base = path
+      .basename(this.nomOrigine(nom))
+      .normalize('NFD')
+      .replace(/[̀-ͯ]/g, '')
+      .replace(/[^\w.\- ]+/g, '_')
+      .trim();
     return base.slice(0, 200) || 'fichier';
   }
 }

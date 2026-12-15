@@ -12,6 +12,7 @@ class AjouterDestinataireDto implements AjouterDestinataireData {
   @IsOptional() @IsIn(['principal', 'copie']) typeDiffusion?: 'principal' | 'copie';
   @IsOptional() @IsString() instruction?: string | null;
   @IsOptional() @IsString() echeance?: string | null;
+  @IsOptional() @IsIn(['responsable', 'entite', 'entite_et_descendants']) porteeDiffusion?: 'responsable' | 'entite' | 'entite_et_descendants' | null;
 }
 
 @Controller('courrier')
@@ -36,6 +37,11 @@ export class DestinatairesController {
   @Post('destinataires/:id/prise-connaissance')
   marquerPriseConnaissance(@Param('id') id: string, @CurrentUser() user: AuthenticatedUser) {
     return this.destinatairesService.marquerPriseConnaissance(id, user);
+  }
+
+  @Post('courriers/:id/prise-connaissance')
+  priseConnaissanceCourrier(@Param('id') id: string, @CurrentUser() user: AuthenticatedUser) {
+    return this.destinatairesService.priseConnaissanceCourrier(id, user);
   }
 
   @Get('destinataires/:id/actions')

@@ -47,3 +47,21 @@ export async function cloturerMarche(id: string): Promise<Marche> {
   const data = await api.post<unknown>(`/marches/${id}/cloturer`);
   return toSnakeCase<Marche>(data);
 }
+
+// Recette 2026-11 : droits sur le module (cellule de passation des marchés).
+export interface AccesMarches {
+  cellule: { entiteId: string; libelle: string; responsableId: string | null } | null;
+  membre: boolean;
+  chef: boolean;
+  // Peut paramétrer les types de marché et leurs phases.
+  parametrage: boolean;
+}
+
+export async function fetchAccesMarches(): Promise<AccesMarches> {
+  return api.get<AccesMarches>('/marches-acces');
+}
+
+// Envoi immédiat du récapitulatif à la cellule (en plus de l'envoi quotidien).
+export async function envoyerRecapitulatifMarches(): Promise<{ destinataires: number }> {
+  return api.post<{ destinataires: number }>('/marches-acces/recapitulatif', {});
+}

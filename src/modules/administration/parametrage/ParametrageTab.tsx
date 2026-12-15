@@ -10,6 +10,7 @@ import { PlanClassementManager } from './PlanClassementManager';
 import { ReglesNumerotationManager } from './ReglesNumerotationManager';
 import { SmtpParametresManager } from './SmtpParametresManager';
 import { TypesMarcheManager } from '../../marches/administration/TypesMarcheManager';
+import { useAccesAdministration } from '../../../hooks/administration/useAccesAdministration';
 
 type SousSection = 'listes' | 'numerotation' | 'parametres' | 'courrier' | 'entete' | 'smtp' | 'plan-classement' | 'marches';
 
@@ -20,22 +21,37 @@ export function ParametrageTab() {
   // Le plan de classement (catégories GED) suit les droits GED, pas
   // administration : réservé à l'administrateur et à l'archiviste, invisible
   // pour les autres rôles (même en lecture seule).
-  const peutGererPlanClassement = can('ged', 'modifier');
-  const peutGererMarches = can('marches', 'modifier');
-  const [actif, setActif] = useState<SousSection>('listes');
+  const acces = useAccesAdministration();
+  const peutGererPlanClassement = acces.parametrage.planClassement;
+  // Recette 2026-11 : types de marché et phases → cellule de passation et
+  // administrateurs (MarchesAccesService.peutParametrer).
+  const peutGererMarches = acces.parametrage.marches;
+  const [choix, setChoix] = useState<SousSection | null>(null);
 
   if (!organisationId) return <Skeleton className="h-64 w-full" />;
 
+  // v8.6.4 : seules les sous-rubriques ouvertes à l'utilisateur s'affichent
+  // (l'archiviste ne voit que le plan de classement, la cellule de passation
+  // que les marchés).
+  const general = acces.parametrage.general;
   const sections: { cle: SousSection; libelle: string }[] = [
-    { cle: 'listes', libelle: 'Listes de valeurs' },
-    { cle: 'numerotation', libelle: 'Numérotation' },
-    { cle: 'parametres', libelle: 'Paramètres' },
-    { cle: 'courrier', libelle: 'Courrier' },
-    { cle: 'entete', libelle: 'En-tête document' },
-    { cle: 'smtp', libelle: 'Notifications (SMTP)' },
-    ...(peutGererPlanClassement ? [{ cle: 'plan-classement' as const, libelle: 'Plan de classement' }] : []),
-    { cle: 'marches', libelle: 'Marchés' },
+    ...(general
+      ? ([
+          { cle: 'listes', libelle: 'Listes de valeurs' },
+          { cle: 'numerotation', libelle: 'Numérotation' },
+          { cle: 'parametres', libelle: 'Paramètres' },
+          { cle: 'courrier', libelle: 'Courrier' },
+          { cle: 'entete', libelle: 'En-tête document' },
+          { cle: 'smtp', libelle: 'Notifications (SMTP)' },
+        ] as const)
+      : []),
+    ...(peutGererPlanClassement
+      ? [{ cle: 'plan-classement' as const, libelle: 'Plan de classement' }]
+      : []),
+    ...(peutGererMarches || general ? [{ cle: 'marches' as const, libelle: 'Marchés' }] : []),
   ];
+  const actif: SousSection | undefined = sections.find((s) => s.cle === choix)?.cle ?? sections[0]?.cle;
+  const setActif = setChoix;
 
   return (
     <div className="space-y-5">
@@ -60,7 +76,7 @@ export function ParametrageTab() {
       </div>
 
       <div>
-        {actif === 'listes' && <ListesValeursManager organisationId={organisationId} peutModifier={peutModifier} />}
+        {actif === 'listes' && general && <ListesValeursManager organisationId={organisationId} peutModifier={peutModifier} />}
         {actif === 'numerotation' && <ReglesNumerotationManager organisationId={organisationId} peutModifier={peutModifier} />}
         {actif === 'parametres' && <ParametresOrganisationManager organisationId={organisationId} peutModifier={peutModifier} />}
         {actif === 'courrier' && <CourrierParametresManager organisationId={organisationId} peutModifier={peutModifier} />}

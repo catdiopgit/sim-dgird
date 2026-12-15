@@ -10,8 +10,8 @@ import { WorkflowInstance } from '../workflow/entities/workflow-instance.entity'
 import type { TypeActionCourrier } from '../workflow/entities/workflow-transition.entity';
 import { Courrier } from './entities/courrier.entity';
 import { CourrierDestinataire } from './entities/courrier-destinataire.entity';
-import { courrierVersContexte, resoudreDestinataireCourantCourrier } from './courrier-contexte.util';
-import { CourriersService } from './courriers.service';
+import { courrierVersContexte, estReceptriceDeleguee, resoudreDestinataireCourantCourrier } from './courrier-contexte.util';
+import { CourriersService, definirAuteur } from './courriers.service';
 
 export interface TransitionDisponible {
   transitionId: string;
@@ -31,6 +31,8 @@ export interface ImputerCourrierData {
   commentaire?: string | null;
   typeAction?: TypeActionCourrier | null;
   entitesCopieIds?: string[] | null;
+  // Recette 2026-11 : copie à une personne (agent du périmètre de l'utilisateur).
+  utilisateursCopieIds?: string[] | null;
   actionsDemandeesIds?: string[] | null;
   prioriteValeurId?: string | null;
 }
@@ -94,6 +96,7 @@ export class CourrierWorkflowService {
     user: AuthenticatedUser,
   ): Promise<void> {
     const courrier = await this.courriersService.findOne(courrierId, user);
+    if (courrier.annuleLe) throw new ConflictException('Courrier annulé — aucune action de workflow possible');
     if (courrier.verrouilleLe) {
       throw new ConflictException('Courrier verrouillé (décharge ajoutée) — aucune action de workflow possible');
     }
@@ -105,16 +108,78 @@ export class CourrierWorkflowService {
     if (!autorise) throw new ForbiddenException("Vous n'êtes pas autorisé à agir sur ce courrier");
     if (!courrier.workflowInstanceId) throw new BadRequestException("Ce courrier n'a pas de workflow associé");
 
-    await this.workflowEngineService.executerTransition(
-      courrier.workflowInstanceId,
-      transitionId,
-      user.id,
-      commentaire,
-      courrier.entiteId,
-      courrierVersContexte(courrier),
-      undefined,
-      destinataireCourant,
-    );
+    const workflowInstanceId = courrier.workflowInstanceId;
+    await this.dataSource.transaction(async (manager) => {
+      // Auteur des modifications induites (étape, entité…) dans le journal d'audit.
+      await definirAuteur(manager, user.id);
+      await this.workflowEngineService.executerTransition(
+        workflowInstanceId,
+        transitionId,
+        user.id,
+        commentaire,
+        courrier.entiteId,
+        courrierVersContexte(courrier),
+        manager,
+        destinataireCourant,
+      );
+      // Note interne : « Diffuser » prévient chaque destinataire (personne, ou
+      // responsable + personne réceptrice d'une entité) — à la place des
+      // notifications génériques créées par le trigger pour cette transition.
+      if (courrier.sens === 'interne') {
+        const t: Array<{ code: string }> = await manager.query('select code from workflow_transitions where id = $1', [transitionId]);
+        if (t[0]?.code === 'diffuser' || t[0]?.code === 'cloturer-note') {
+          await manager.query('delete from notifications where objet_id = $1 and created_at >= now()', [courrierId]);
+        }
+        if (t[0]?.code === 'diffuser') {
+          // Diffusion au personnel : une ligne nominative par agent actif
+          // ayant un compte SIM (entité seule, ou entité et sous-entités).
+          await manager.query(
+            `insert into courrier_destinataires (courrier_id, utilisateur_id, type_diffusion, destinataire_parent_id)
+             select distinct on (u.id) $1::uuid, u.id, cd.type_diffusion, cd.id
+             from courrier_destinataires cd
+             join lateral (
+               with recursive arbre as (
+                 select e.id from entites e where e.id = cd.entite_id
+                 union all
+                 select f.id from entites f join arbre a on f.parent_entite_id = a.id
+                 where cd.portee_diffusion = 'entite_et_descendants'
+               ) select id from arbre
+             ) ar on true
+             join utilisateurs u on u.entite_id = ar.id and u.statut = 'actif' and u.password_hash is not null
+             where cd.courrier_id = $1 and cd.portee_diffusion in ('entite', 'entite_et_descendants')
+               and u.id <> $2
+               and not exists (select 1 from courrier_destinataires x where x.courrier_id = $1 and x.utilisateur_id = u.id)
+             order by u.id, cd.type_diffusion`,
+            [courrierId, user.id],
+          );
+          await manager.query(
+            `insert into notifications (destinataire_id, module_id, titre, message, objet_module, objet_id)
+             select distinct u.id, (select id from modules where code = 'courrier'), $3::text, $4::text, 'courrier', $1::uuid
+             from courrier_destinataires cd
+             left join entites e on e.id = cd.entite_id and coalesce(cd.portee_diffusion, 'responsable') = 'responsable'
+             join utilisateurs u on u.id = cd.utilisateur_id
+                                 or u.id = e.responsable_utilisateur_id
+                                 or u.id = e.personne_receptrice_id
+             where cd.courrier_id = $1 and u.id <> $2`,
+            [courrierId, user.id, `Note interne : ${courrier.numero ?? ''}`.trim(), courrier.objet],
+          );
+        }
+      }
+      // Circuit départ : « Expédier » renseigne la date d'envoi si elle manque.
+      if (courrier.sens === 'sortant' && !courrier.dateEnvoi) {
+        const t: Array<{ code: string }> = await manager.query('select code from workflow_transitions where id = $1', [transitionId]);
+        if (t[0]?.code === 'expedier') await manager.update(Courrier, courrierId, { dateEnvoi: new Date() });
+      }
+      // Les notifications créées par la transition (trigger SQL) portent le
+      // commentaire saisi (ex. motif d'une demande de correction).
+      if (commentaire?.trim()) {
+        await manager.query(
+          `update notifications set message = $2
+           where objet_id = $1 and message is null and created_at >= now()`,
+          [courrierId, commentaire.trim()],
+        );
+      }
+    });
   }
 
   // Portage de app.fn_imputer_courrier, corps 0054 — avec correction assumée
@@ -124,18 +189,23 @@ export class CourrierWorkflowService {
   // introduite en 0043 ; listHistoriqueActions côté frontend en dépend).
   async imputerCourrier(courrierId: string, data: ImputerCourrierData, user: AuthenticatedUser): Promise<Courrier> {
     return this.dataSource.transaction(async (manager) => {
+      await definirAuteur(manager, user.id);
       const courrier = await manager.findOneBy(Courrier, { id: courrierId });
       if (!courrier || courrier.organisationId !== user.organisationId) {
         throw new NotFoundException('Courrier introuvable');
       }
+      if (courrier.annuleLe) throw new ConflictException('Courrier annulé — imputation impossible');
       if (courrier.verrouilleLe) {
         throw new ConflictException('Courrier verrouillé (décharge ajoutée) — imputation impossible');
       }
 
       const destinataireCourant = await resoudreDestinataireCourantCourrier(courrier, manager);
+      // Personne réceptrice déléguée : affecte au nom du responsable, au sein de son entité uniquement.
+      const receptriceDeleguee = await estReceptriceDeleguee(manager, user.id, courrier.entiteId);
       const autoriseEcriture =
         courrier.createdBy === user.id ||
         destinataireCourant === user.id ||
+        receptriceDeleguee ||
         (await this.authorizationService.hasPermission(user.id, 'courrier', 'modifier', courrier.entiteId));
       if (!autoriseEcriture) throw new ForbiddenException("Vous n'êtes pas autorisé à imputer ce courrier");
 
@@ -144,7 +214,10 @@ export class CourrierWorkflowService {
       }
 
       const actionPermission = data.typeAction === 'transmission' || data.typeAction === 'redirection' ? 'transmettre' : 'affecter';
-      const autoriseAction = await this.authorizationService.hasPermission(user.id, 'courrier', actionPermission, data.entiteId);
+      const parPermission = await this.authorizationService.hasPermission(user.id, 'courrier', actionPermission, data.entiteId);
+      const parDelegation =
+        !parPermission && actionPermission === 'affecter' && receptriceDeleguee && data.entiteId === courrier.entiteId;
+      const autoriseAction = parPermission || parDelegation;
       if (!autoriseAction) {
         throw new ForbiddenException(`Vous n'êtes pas autorisé à ${actionPermission === 'transmettre' ? 'transmettre vers' : 'affecter à'} cette entité`);
       }
@@ -180,6 +253,27 @@ export class CourrierWorkflowService {
         destinatairesACorreler.push(copie);
       }
 
+      for (const copieUtilisateurId of [...new Set(data.utilisateursCopieIds ?? [])]) {
+        if (copieUtilisateurId === data.agentId) continue;
+        const rows: Array<{ entite_id: string | null }> = await manager.query(
+          'select entite_id from utilisateurs where id = $1 and organisation_id = $2',
+          [copieUtilisateurId, user.organisationId],
+        );
+        const entiteCopie = rows[0]?.entite_id;
+        const copieAutorisee =
+          !!entiteCopie &&
+          ((parDelegation && entiteCopie === courrier.entiteId) ||
+            (await this.authorizationService.hasPermission(user.id, 'courrier', 'affecter', entiteCopie)));
+        if (!copieAutorisee) {
+          throw new ForbiddenException("Vous n'êtes pas autorisé à mettre cette personne en copie");
+        }
+        const copie = await manager.save(
+          CourrierDestinataire,
+          manager.create(CourrierDestinataire, { courrierId, utilisateurId: copieUtilisateurId, typeDiffusion: 'copie' }),
+        );
+        destinatairesACorreler.push(copie);
+      }
+
       for (const valeurListeId of data.actionsDemandeesIds ?? []) {
         await manager.query(
           `insert into courrier_destinataire_actions (courrier_destinataire_id, valeur_liste_id)
@@ -206,11 +300,21 @@ export class CourrierWorkflowService {
 
       if (data.transitionId) {
         if (!courrier.workflowInstanceId) throw new BadRequestException("Ce courrier n'a pas de workflow associé");
+        let commentaire = data.commentaire ?? null;
+        if (parDelegation) {
+          const resp: Array<{ nom: string | null }> = await manager.query(
+            `select u.prenom || ' ' || u.nom as nom from entites e
+             join utilisateurs u on u.id = e.responsable_utilisateur_id where e.id = $1`,
+            [courrier.entiteId],
+          );
+          const mention = `Pour le compte de ${resp[0]?.nom ?? 'le responsable'}`;
+          commentaire = commentaire ? `${mention}\n${commentaire}` : mention;
+        }
         const historiqueId = await this.workflowEngineService.executerTransition(
           courrier.workflowInstanceId,
           data.transitionId,
           user.id,
-          data.commentaire ?? null,
+          commentaire,
           courrier.entiteId,
           courrierVersContexte(courrier),
           manager,
@@ -238,7 +342,13 @@ export class CourrierWorkflowService {
   // --- Périmètres dynamiques (portage 0034/0042/0044) ---
 
   async entitesImputables(user: AuthenticatedUser): Promise<Entite[]> {
-    return this.entitesAvecPermission(user, 'affecter');
+    const entites = await this.entitesAvecPermission(user, 'affecter');
+    // Personne réceptrice déléguée : son (ou ses) entité(s), pour affecter au nom du responsable.
+    const deleguees = await this.dataSource.manager.find(Entite, {
+      where: { organisationId: user.organisationId, actif: true, personneReceptriceId: user.id, receptricePeutAffecter: true },
+    });
+    for (const e of deleguees) if (!entites.some((x) => x.id === e.id)) entites.push(e);
+    return entites;
   }
 
   async entitesTransmissibles(user: AuthenticatedUser): Promise<Entite[]> {

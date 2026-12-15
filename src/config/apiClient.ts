@@ -1,17 +1,20 @@
 import { env } from './env';
 
-const TOKEN_KEY = 'sim_access_token';
+// Le jeton de session est dans un cookie HttpOnly posé par le serveur : la page
+// ne le voit jamais (test de sécurité SENUM, V3). Le navigateur l'envoie seul
+// (credentials), et chaque appel porte l'en-tête X-SIM-Requete exigé par le
+// contrôle CSRF du serveur.
+const ENTETES_COMMUNS: Record<string, string> = { 'X-SIM-Requete': '1' };
 
-export function getToken(): string | null {
-  return localStorage.getItem(TOKEN_KEY);
+// Ancien emplacement du jeton (versions précédentes) : effacé au chargement.
+try {
+  localStorage.removeItem('sim_access_token');
+} catch {
+  // stockage indisponible : rien à effacer
 }
 
-export function setToken(token: string): void {
-  localStorage.setItem(TOKEN_KEY, token);
-}
-
-export function clearToken(): void {
-  localStorage.removeItem(TOKEN_KEY);
+function signalerDeconnexion(): void {
+  window.dispatchEvent(new Event('sim:unauthorized'));
 }
 
 export class ApiError extends Error {
@@ -35,7 +38,9 @@ export function estViolationCleEtrangere(error: unknown): boolean {
 type Query = Record<string, string | number | boolean | null | undefined>;
 
 function buildUrl(path: string, query?: Query): string {
-  const url = new URL(env.apiUrl.replace(/\/$/, '') + path);
+  // Base explicite : en production VITE_API_URL vaut souvent '/api' (relatif),
+  // et new URL('/api/...') sans base lève « Invalid URL ».
+  const url = new URL(env.apiUrl.replace(/\/$/, '') + path, window.location.origin);
   if (query) {
     for (const [key, value] of Object.entries(query)) {
       if (value !== null && value !== undefined) url.searchParams.set(key, String(value));
@@ -49,9 +54,7 @@ async function request<T>(
   path: string,
   options: { body?: unknown; query?: Query; isFormData?: boolean } = {},
 ): Promise<T> {
-  const headers: Record<string, string> = {};
-  const token = getToken();
-  if (token) headers['Authorization'] = `Bearer ${token}`;
+  const headers: Record<string, string> = { ...ENTETES_COMMUNS };
 
   let body: BodyInit | undefined;
   if (options.body !== undefined) {
@@ -63,12 +66,9 @@ async function request<T>(
     }
   }
 
-  const response = await fetch(buildUrl(path, options.query), { method, headers, body });
+  const response = await fetch(buildUrl(path, options.query), { method, headers, body, credentials: 'include' });
 
-  if (response.status === 401) {
-    clearToken();
-    window.dispatchEvent(new Event('sim:unauthorized'));
-  }
+  if (response.status === 401) signalerDeconnexion();
 
   if (!response.ok) {
     let payload: { message?: string | string[]; code?: string } | null = null;
@@ -101,18 +101,11 @@ export const api = {
 
 // Téléchargement authentifié (remplace les URLs signées Supabase Storage,
 // impossibles à reproduire avec un stockage disque local — voir MIGRATION.md
-// Phase 3) : on récupère le fichier en blob (avec le bearer token), puis on le
+// Phase 3) : on récupère le fichier en blob (avec le cookie de session), puis on le
 // livre au navigateur soit en nouvel onglet (aperçu), soit en téléchargement forcé.
 async function fetchBlob(path: string): Promise<{ blob: Blob; filename: string | null }> {
-  const token = getToken();
-  const headers: Record<string, string> = {};
-  if (token) headers['Authorization'] = `Bearer ${token}`;
-
-  const response = await fetch(buildUrl(path), { headers });
-  if (response.status === 401) {
-    clearToken();
-    window.dispatchEvent(new Event('sim:unauthorized'));
-  }
+  const response = await fetch(buildUrl(path), { headers: ENTETES_COMMUNS, credentials: 'include' });
+  if (response.status === 401) signalerDeconnexion();
   if (!response.ok) {
     throw new ApiError(response.status, response.statusText);
   }

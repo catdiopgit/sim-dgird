@@ -1,4 +1,9 @@
 import { Column, CreateDateColumn, Entity, PrimaryGeneratedColumn, UpdateDateColumn } from 'typeorm';
+import type { PointDepart } from './ged-dossier.entity';
+
+export type StatutConservation = 'actif' | 'verse' | 'trie' | 'detruit';
+// Sort final appliqué à l'échéance (le plan note C ce qui est ici V, versement).
+export type SortFinal = 'V' | 'T' | 'D';
 
 // projet_id/livrable_id/avenant_id/decaissement_id/mission_id/type_projet_valeur_id :
 // colonnes ajoutées par les migrations Projets v3/Missions (0072+/0077), hors périmètre
@@ -79,8 +84,76 @@ export class Document {
   @Column({ type: 'uuid', name: 'confidentialite_valeur_id', nullable: true })
   confidentialiteValeurId: string | null;
 
-  @Column({ type: 'int', name: 'duree_conservation_mois', nullable: true })
-  dureeConservationMois: number | null;
+  // --- Conservation (règle des trois âges de la rubrique, lots 2 et 4) ---
+
+  // Date du document : point de départ « date du document » ou « fin d'année ».
+  @Column({ type: 'date', name: 'date_document' })
+  dateDocument: string;
+
+  // Sort final de la règle, posé par le trigger trg_documents_echeances.
+  @Column({ type: 'text', name: 'sort_final', nullable: true })
+  sortFinal: SortFinal | null;
+
+  // Échéance du sort final, calculée par le trigger trg_documents_echeances
+  // (refonte GED, lot 2) : départ + âge courant + âge intermédiaire selon la
+  // règle du plan lue en direct, sinon calcul historique par catégorie.
+  // Figée au sort final. Lecture seule.
+  @Column({ type: 'date', name: 'date_echeance_dua', nullable: true, insert: false, update: false })
+  dateEcheanceDua: string | null;
+
+  // Date de l'événement qui sert de point de départ (clôture, fin de validité,
+  // départ de l'agent), saisie par l'archiviste.
+  @Column({ type: 'date', name: 'date_depart_saisie', nullable: true })
+  dateDepartSaisie: string | null;
+
+  // Règle du plan appliquée (rubrique qui la porte et sa copie), posée par le
+  // trigger — lecture seule.
+  @Column({ type: 'uuid', name: 'regle_source_id', nullable: true, insert: false, update: false })
+  regleSourceId: string | null;
+
+  @Column({ type: 'text', name: 'point_depart', nullable: true, insert: false, update: false })
+  pointDepart: PointDepart | null;
+
+  @Column({ type: 'int', name: 'age_courant', nullable: true, insert: false, update: false })
+  ageCourant: number | null;
+
+  @Column({ type: 'int', name: 'age_intermediaire', nullable: true, insert: false, update: false })
+  ageIntermediaire: number | null;
+
+  @Column({ type: 'date', name: 'date_fin_age_courant', nullable: true, insert: false, update: false })
+  dateFinAgeCourant: string | null;
+
+  @Column({ type: 'text', name: 'statut_conservation', default: 'actif' })
+  statutConservation: StatutConservation;
+
+  @Column({ type: 'timestamptz', name: 'statut_conservation_le', nullable: true })
+  statutConservationLe: Date | null;
+
+  @Column({ type: 'uuid', name: 'statut_conservation_par', nullable: true })
+  statutConservationPar: string | null;
+
+  @Column({ type: 'text', name: 'commentaire_conservation', nullable: true })
+  commentaireConservation: string | null;
+
+  // Contrôle, audit ou contentieux en cours : aucune destruction possible.
+  @Column({ type: 'boolean', default: false })
+  gel: boolean;
+
+  @Column({ type: 'text', name: 'motif_gel', nullable: true })
+  motifGel: string | null;
+
+  @Column({ type: 'timestamptz', name: 'gel_le', nullable: true })
+  gelLe: Date | null;
+
+  @Column({ type: 'uuid', name: 'gel_par', nullable: true })
+  gelPar: string | null;
+
+  // Idempotence du cron d'alerte (remis à null quand l'échéance change).
+  @Column({ type: 'timestamptz', name: 'alerte_preavis_le', nullable: true })
+  alertePreavisLe: Date | null;
+
+  @Column({ type: 'timestamptz', name: 'alerte_echue_le', nullable: true })
+  alerteEchueLe: Date | null;
 
   @Column({ type: 'timestamptz', name: 'date_versement' })
   dateVersement: Date;

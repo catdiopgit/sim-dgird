@@ -1,7 +1,9 @@
-import { Body, Controller, Get, Param, Patch, Post, UseGuards } from '@nestjs/common';
-import { IsIn, IsOptional, IsString, IsUUID } from 'class-validator';
+import { Body, Controller, Get, Param, Patch, Post, UseGuards, Req } from '@nestjs/common';
+import type { Request } from 'express';
+import { IsEmail, IsIn, IsOptional, IsString, IsUUID } from 'class-validator';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import type { AuthenticatedUser } from '../../auth/strategies/jwt.strategy';
+import { AuthorizationService } from '../permissions/authorization.service';
 import { PermissionsGuard } from '../permissions/permissions.guard';
 import { RequirePermission } from '../permissions/require-permission.decorator';
 import { CreerUtilisateurInput, UtilisateursService } from './utilisateurs.service';
@@ -18,6 +20,8 @@ class CreerUtilisateurDto implements CreerUtilisateurInput {
 }
 
 class UpdateUtilisateurDto {
+  // v8.6.8 : l'adresse de connexion peut être corrigée par l'administrateur.
+  @IsOptional() @IsEmail() email?: string;
   @IsOptional() @IsUUID() entiteId?: string | null;
   @IsOptional() @IsUUID() fonctionId?: string | null;
   @IsOptional() @IsString() matricule?: string | null;
@@ -31,19 +35,23 @@ class UpdateUtilisateurDto {
 @Controller('administration/utilisateurs')
 @UseGuards(PermissionsGuard)
 export class UtilisateursController {
-  constructor(private readonly utilisateursService: UtilisateursService) {}
+  constructor(
+    private readonly utilisateursService: UtilisateursService,
+    private readonly authorization: AuthorizationService,
+  ) {}
 
-  // Lecture ouverte à tout membre de l'organisation, sans permission particulière
-  // (fidèle à la policy RLS d'origine utilisateurs_select : `organisation_id =
-  // current_organisation_id()`, seule l'écriture est réservée à 'utilisateurs/modifier'
-  // ci-dessous) — nécessaire par ex. pour choisir un agent destinataire dans
-  // l'imputation d'un courrier, une action que la plupart des rôles ne couvrent pas
-  // via une permission admin dédiée. Toujours la propre organisation de l'appelant :
-  // pas de paramètre organisationId côté client, qui permettrait sinon de lire les
-  // utilisateurs d'une autre organisation.
+  // Liste des agents de l'organisation de l'appelant (jamais une autre : pas de
+  // paramètre organisationId côté client).
+  // - Avec 'utilisateurs/consulter' (administration) : fiches complètes.
+  // - Sans : annuaire réduit (nom, prénom, entité, fonction, statut), sans
+  //   e-mail, téléphone ni matricule. Les sélecteurs d'agents (imputation d'un
+  //   courrier, participants d'une mission, viseurs…) n'ont besoin que de cela.
+  //   Test de sécurité SENUM-CYB-SIM-2026-001, constat V1.
   @Get()
-  findByOrganisation(@CurrentUser() user: AuthenticatedUser) {
-    return this.utilisateursService.findByOrganisation(user.organisationId);
+  async findByOrganisation(@CurrentUser() user: AuthenticatedUser) {
+    const utilisateurs = await this.utilisateursService.findByOrganisation(user.organisationId);
+    if (await this.authorization.hasPermission(user.id, 'utilisateurs', 'consulter', null)) return utilisateurs;
+    return utilisateurs.map(({ id, nom, prenom, entiteId, fonctionId, statut }) => ({ id, nom, prenom, entiteId, fonctionId, statut }));
   }
 
   @Get('moi')
@@ -63,9 +71,15 @@ export class UtilisateursController {
     return this.utilisateursService.creerUtilisateur(user.organisationId, dto);
   }
 
+  @Post(':id/reinitialiser-mot-de-passe')
+  @RequirePermission('utilisateurs', 'modifier')
+  reinitialiserMotDePasse(@Param('id') id: string, @CurrentUser() user: AuthenticatedUser, @Req() req: Request) {
+    return this.utilisateursService.reinitialiserMotDePasse(id, user.organisationId, { id: user.id, ip: req.ip });
+  }
+
   @Patch(':id')
   @RequirePermission('utilisateurs', 'modifier')
-  update(@Param('id') id: string, @Body() dto: UpdateUtilisateurDto) {
-    return this.utilisateursService.update(id, dto as Partial<Utilisateur>);
+  update(@CurrentUser() user: AuthenticatedUser, @Param('id') id: string, @Body() dto: UpdateUtilisateurDto) {
+    return this.utilisateursService.update(id, dto as Partial<Utilisateur>, user.organisationId);
   }
 }

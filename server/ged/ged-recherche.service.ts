@@ -9,6 +9,9 @@ import { GedDocumentsService } from './ged-documents.service';
 export interface RechercheDocumentsParams {
   texte?: string;
   dossierId?: string | null;
+  // Refonte GED, lot 4 : filtre par versement d'origine (le versement n'est
+  // plus un dossier du plan).
+  versementId?: string | null;
   confidentialiteValeurId?: string | null;
   seulementNonClasses?: boolean;
   limite?: number;
@@ -40,6 +43,7 @@ export class GedRechercheService {
     } else if (params.dossierId) {
       qb.andWhere('d.dossierId = :dossierId', { dossierId: params.dossierId });
     }
+    if (params.versementId) qb.andWhere('d.versementId = :versementId', { versementId: params.versementId });
     if (params.confidentialiteValeurId) {
       qb.andWhere('d.confidentialiteValeurId = :confidentialiteValeurId', {
         confidentialiteValeurId: params.confidentialiteValeurId,
@@ -69,14 +73,15 @@ export class GedRechercheService {
   // Portage de app.fn_compter_documents_par_dossier (0063) — badges de
   // comptage de l'explorateur Archives, même périmètre que rechercher()
   // (documents archivés visibles) mais sans pagination, groupé par dossier.
-  async compterParDossier(user: AuthenticatedUser): Promise<Array<{ dossier_id: string | null; nb: number }>> {
-    const candidats = await this.documents
+  async compterParDossier(user: AuthenticatedUser, versementId?: string | null): Promise<Array<{ dossier_id: string | null; nb: number }>> {
+    const qb = this.documents
       .createQueryBuilder('d')
       .innerJoin(GedVersement, 'v', 'v.id = d.versementId')
       .where('d.organisationId = :organisationId', { organisationId: user.organisationId })
       .andWhere('d.supprimeLe is null')
-      .andWhere("v.etapeCode = 'archivage'")
-      .getMany();
+      .andWhere("v.etapeCode = 'archivage'");
+    if (versementId) qb.andWhere('d.versementId = :versementId', { versementId });
+    const candidats = await qb.getMany();
 
     const compteurs = new Map<string | null, number>();
     for (const document of candidats) {

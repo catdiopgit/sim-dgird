@@ -1,6 +1,6 @@
 import { zodResolver } from '@hookform/resolvers/zod';
-import { Check, CircleCheck, Copy } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { Check, CircleCheck, Copy, Printer } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { z } from 'zod';
 import { Champ } from '../../../components/form/champ';
@@ -11,6 +11,8 @@ import { Input } from '../../../components/ui/input';
 import { NativeSelect } from '../../../components/ui/native-select';
 import { useCreerUtilisateur, useUpdateUtilisateur } from '../../../hooks/administration/useUtilisateurs';
 import { ariaErreur } from '../../../lib/form';
+import { imprimerZone } from '../../../utils/imprimer';
+import { FicheAcces, type AgentFiche } from './FicheAcces';
 import type { Entite } from '../../../services/administration/entites';
 import type { Fonction } from '../../../services/administration/fonctions';
 import type { CreerUtilisateurResultat, Utilisateur } from '../../../services/administration/utilisateurs';
@@ -36,8 +38,21 @@ interface Props {
   onClose: () => void;
 }
 
-function ResultatCreation({ resultat, onClose }: { resultat: CreerUtilisateurResultat; onClose: () => void }) {
+export function ResultatCreation({
+  resultat,
+  onClose,
+  titre = 'Utilisateur créé',
+  confirmation = 'Compte créé avec succès',
+  agent,
+}: {
+  resultat: Pick<CreerUtilisateurResultat, 'email' | 'motDePasseTemporaire'>;
+  onClose: () => void;
+  titre?: string;
+  confirmation?: string;
+  agent?: AgentFiche;
+}) {
   const [copie, setCopie] = useState(false);
+  const refFiche = useRef<HTMLDivElement>(null);
   const copier = async () => {
     try {
       await navigator.clipboard.writeText(resultat.motDePasseTemporaire);
@@ -51,13 +66,16 @@ function ResultatCreation({ resultat, onClose }: { resultat: CreerUtilisateurRes
     <Dialog open onOpenChange={(o) => !o && onClose()}>
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>Utilisateur créé</DialogTitle>
-          <DialogDescription>Communiquez ces identifiants à l'utilisateur : le mot de passe ne sera plus affiché ensuite.</DialogDescription>
+          <DialogTitle>{titre}</DialogTitle>
+          <DialogDescription>
+            Communiquez ces identifiants à l'utilisateur : le mot de passe ne sera plus affiché ensuite. Il devra le changer à sa
+            première connexion.
+          </DialogDescription>
         </DialogHeader>
         <DialogBody className="space-y-4">
           <div className="flex items-center gap-2.5 rounded-lg bg-good/10 p-3 text-[13px] font-medium text-good-text">
             <CircleCheck className="size-4 shrink-0" />
-            Compte créé avec succès
+            {confirmation}
           </div>
           <dl className="space-y-3 text-[14px]">
             <div>
@@ -75,7 +93,18 @@ function ResultatCreation({ resultat, onClose }: { resultat: CreerUtilisateurRes
             </div>
           </dl>
         </DialogBody>
+        {agent && (
+          <div className="hidden">
+            <FicheAcces ref={refFiche} agent={agent} email={resultat.email} motDePasse={resultat.motDePasseTemporaire} />
+          </div>
+        )}
         <DialogFooter>
+          {agent && (
+            <Button variant="outline" onClick={() => imprimerZone(refFiche.current, `Fiche d'accès — ${agent.prenom} ${agent.nom}`)}>
+              <Printer />
+              Imprimer la fiche d'accès
+            </Button>
+          )}
           <Button onClick={onClose}>Fermer</Button>
         </DialogFooter>
       </DialogContent>
@@ -88,6 +117,7 @@ export function UtilisateurFormModal({ open, utilisateur, organisationId, entite
   const creer = useCreerUtilisateur(organisationId);
   const modifier = useUpdateUtilisateur(organisationId);
   const [resultatCreation, setResultatCreation] = useState<CreerUtilisateurResultat | null>(null);
+  const [agentCree, setAgentCree] = useState<AgentFiche | undefined>(undefined);
 
   const {
     register,
@@ -130,6 +160,7 @@ export function UtilisateurFormModal({ open, utilisateur, organisationId, entite
         {
           id: utilisateur.id,
           patch: {
+            email: values.email.trim().toLowerCase(),
             nom: values.nom,
             prenom: values.prenom,
             entite_id: values.entiteId || null,
@@ -152,12 +183,23 @@ export function UtilisateurFormModal({ open, utilisateur, organisationId, entite
           matricule: values.matricule || null,
           telephone: values.telephone || null,
         },
-        { onSuccess: (resultat) => setResultatCreation(resultat) },
+        {
+          onSuccess: (resultat) => {
+            const entite = entites.find((e) => e.id === values.entiteId);
+            setAgentCree({
+              prenom: values.prenom,
+              nom: values.nom,
+              entite: entite ? [entite.sigle, entite.libelle].filter(Boolean).join(' — ') : null,
+              fonction: fonctions.find((f) => f.id === values.fonctionId)?.libelle ?? null,
+            });
+            setResultatCreation(resultat);
+          },
+        },
       );
     }
   };
 
-  if (open && resultatCreation) return <ResultatCreation resultat={resultatCreation} onClose={onClose} />;
+  if (open && resultatCreation) return <ResultatCreation resultat={resultatCreation} agent={agentCree} onClose={onClose} />;
 
   return (
     <FormDialog
@@ -170,8 +212,8 @@ export function UtilisateurFormModal({ open, utilisateur, organisationId, entite
       libelleValider={estModification ? 'Enregistrer' : "Créer l'utilisateur"}
       largeur="lg"
     >
-      <Champ label="Email" htmlFor="utilisateur-email" requis={!estModification} erreur={errors.email?.message} aide={estModification ? "L'email de connexion n'est pas modifiable." : undefined}>
-        <Input type="email" autoFocus={!estModification} disabled={estModification} {...ariaErreur('utilisateur-email', errors.email)} {...register('email')} />
+      <Champ label="Email" htmlFor="utilisateur-email" requis={!estModification} erreur={errors.email?.message} aide={estModification ? "C'est l'identifiant de connexion : prévenez l'agent si vous le changez." : undefined}>
+        <Input type="email" autoFocus={!estModification} {...ariaErreur('utilisateur-email', errors.email)} {...register('email')} />
       </Champ>
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
         <Champ label="Prénom" htmlFor="utilisateur-prenom" requis erreur={errors.prenom?.message}>

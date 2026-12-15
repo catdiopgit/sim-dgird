@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common';
+import { ParametrageModule } from '../administration/parametrage/parametrage.module';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { PermissionsModule } from '../administration/permissions/permissions.module';
 import { Entite } from '../administration/entites/entities/entite.entity';
@@ -27,10 +28,14 @@ import { MarchesDocumentsService } from './marches-documents.service';
 import { MarchesDocumentsController } from './marches-documents.controller';
 import { MarchesStatistiquesService } from './marches-statistiques.service';
 import { MarchesStatistiquesController } from './marches-statistiques.controller';
-import { MarchesRetardsService } from './marches-retards.service';
+import { MarchesNotificationsService } from './marches-notifications.service';
+import { MarchesSchemaService } from './marches-schema.service';
+import { MarchesAccesModule } from './acces/marches-acces.module';
+import { MarchesAccesController } from './acces/marches-acces.controller';
 
 @Module({
   imports: [
+    ParametrageModule,
     TypeOrmModule.forFeature([
       TypeMarche,
       PhaseTypeMarche,
@@ -44,6 +49,7 @@ import { MarchesRetardsService } from './marches-retards.service';
     PermissionsModule,
     GedModule,
     NotificationsModule,
+    MarchesAccesModule,
   ],
   providers: [
     TypesMarcheService,
@@ -54,9 +60,11 @@ import { MarchesRetardsService } from './marches-retards.service';
     MarcheAttributionsService,
     MarchesDocumentsService,
     MarchesStatistiquesService,
-    MarchesRetardsService,
+    MarchesNotificationsService,
+    MarchesSchemaService,
   ],
   controllers: [
+    MarchesAccesController,
     TypesMarcheController,
     PhasesTypeMarcheController,
     MarchesController,

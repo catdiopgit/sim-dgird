@@ -1,4 +1,4 @@
-import { Archive, ChevronLeft, ChevronRight, FolderOpen, Inbox, Plus, Search } from 'lucide-react';
+import { CalendarClock, ChevronLeft, ChevronRight, FolderOpen, FolderTree, Inbox, Plus, Search, Workflow } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { Button } from '../../components/ui/button';
@@ -6,6 +6,7 @@ import { EtatVide, PageHeader } from '../../components/ui/page-header';
 import { Skeleton } from '../../components/ui/skeleton';
 import { TabBar } from '../../components/ui/tab-bar';
 import { useBannetteGed } from '../../hooks/ged/useBannetteGed';
+import { useIndicateursEcheancier } from '../../hooks/ged/useConservation';
 import { useMesBrouillons, useVersements } from '../../hooks/ged/useVersements';
 import { useProfile } from '../../hooks/useProfile';
 import { champBase } from '../../lib/styles';
@@ -22,13 +23,11 @@ const VUES: { cle: Vue; libelle: string }[] = [
 ];
 const TAILLE_PAGE = 20;
 
-// Le plan de classement (arbre des dossiers) n'est plus affiché ici : il se
-// gère dans Administration > Paramétrage > Plan de classement, et se choisit
-// document par document pendant le Classement (ClassementPanel) — pas besoin
-// de le dupliquer sur la liste des versements.
+// Liste des versements. Refonte GED, lot 3 : « À traiter » regroupe les
+// versements soumis (archiviste) et ceux renvoyés pour correction (déposant).
 export function GedPage() {
   const navigate = useNavigate();
-  const { profile, can } = useProfile();
+  const { profile, can, canEtendu } = useProfile();
   const organisationId = profile?.organisation_id;
 
   const [searchParams, setSearchParams] = useSearchParams();
@@ -60,7 +59,13 @@ export function GedPage() {
   const pageCourante = Math.min(page, nbPages);
   const lignesPage = lignes.slice((pageCourante - 1) * TAILLE_PAGE, pageCourante * TAILLE_PAGE);
 
-  const peutCreer = can('ged', 'creer');
+  // Le versement est rattaché par défaut à l'entité du déposant : la permission
+  // s'évalue donc sur son entité (portées Entité / Entité + descendants).
+  const peutCreer = can('ged', 'creer', profile?.entite_id ?? null);
+  // v8.6 : l'archiviste (ou un administrateur) gère le plan de classement.
+  const peutGererPlan = canEtendu('ged', 'archiver') || canEtendu('administration', 'modifier');
+  const peutArchiver = can('ged', 'archiver');
+  const { data: indicateursEcheancier } = useIndicateursEcheancier(peutArchiver);
 
   if (!organisationId) {
     return (
@@ -92,10 +97,27 @@ export function GedPage() {
               <FolderOpen className="text-muted-foreground" />
               Archives
             </Button>
-            {can('ged', 'consulter') && (
-              <Button variant="outline" onClick={() => navigate('/ged/archivage')}>
-                <Archive className="text-muted-foreground" />
-                Archivage
+            {peutArchiver && (
+              <Button variant="outline" onClick={() => navigate('/ged/echeancier')}>
+                <CalendarClock className="text-muted-foreground" />
+                Échéancier
+                {indicateursEcheancier && indicateursEcheancier.echus > 0 && (
+                  <span className="rounded-full bg-crit/12 px-1.5 py-px text-[11px] tabular-nums text-crit-text" title="DUA échues à traiter">
+                    {indicateursEcheancier.echus}
+                  </span>
+                )}
+              </Button>
+            )}
+            {peutGererPlan && (
+              <Button variant="outline" onClick={() => navigate('/ged/versements-automatiques')}>
+                <Workflow className="text-muted-foreground" />
+                Versements automatiques
+              </Button>
+            )}
+            {peutGererPlan && (
+              <Button variant="outline" onClick={() => navigate('/ged/plan-classement')}>
+                <FolderTree className="text-muted-foreground" />
+                Plan de classement
               </Button>
             )}
             {peutCreer && (
@@ -155,7 +177,7 @@ export function GedPage() {
                       titre={recherche ? 'Aucun versement ne correspond' : 'Aucun versement'}
                       description={
                         vue === 'a_traiter'
-                          ? "Aucun versement n'attend d'action de votre part."
+                          ? "Aucun versement à archiver ni à corriger."
                           : vue === 'brouillons'
                             ? 'Vos versements non soumis apparaîtront ici.'
                             : undefined

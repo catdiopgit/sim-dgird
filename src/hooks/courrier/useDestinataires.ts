@@ -5,6 +5,7 @@ import {
   listActionsDemandeesDestinataire,
   listDestinataires,
   marquerPriseConnaissance,
+  priseConnaissanceCourrier,
   retirerDestinataire,
   type DestinataireInsert,
 } from '../../services/courrier/destinataires';
@@ -54,4 +55,23 @@ export function useDestinataireMutations(courrierId: string | undefined) {
   });
 
   return { ajouter, retirer, marquerLu };
+}
+
+export function usePriseConnaissanceCourrier(courrierId: string | undefined) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: () => priseConnaissanceCourrier(courrierId!),
+    onSuccess: () => {
+      message.success('Prise de connaissance enregistrée.');
+      // Toutes les requêtes liées à ce courrier, plus les listes, bannettes et
+      // notifications (le compteur « Pour information » change).
+      void queryClient.invalidateQueries({
+        predicate: (q) =>
+          q.queryKey.includes(courrierId) ||
+          ['courriers', 'courriers-bannette', 'mes-notifications'].includes(String(q.queryKey[0])),
+        refetchType: 'all',
+      });
+    },
+    onError: (error: Error) => message.error(error.message),
+  });
 }

@@ -86,6 +86,9 @@ DB_SSL=false
 
 JWT_SECRET=<générer : openssl rand -base64 48, ou node -e "console.log(require('crypto').randomBytes(48).toString('base64'))">
 JWT_EXPIRES_IN=8h
+# Jeton de session en cookie HttpOnly : passer à true une fois le SIM servi en
+# HTTPS (cookie « Secure », jamais envoyé en clair).
+COOKIE_SECURE=false
 
 ENCRYPTION_KEY=<générer : node -e "console.log(require('crypto').randomBytes(32).toString('base64'))">
 
@@ -214,7 +217,7 @@ En cas de souci, consulter les fichiers de log configurés ci-dessus.
       <rules>
         <rule name="API proxy" stopProcessing="true">
           <match url="^api/(.*)" />
-          <action type="Rewrite" url="http://localhost:3001/api/{R:1}" />
+          <action type="Rewrite" url="http://127.0.0.1:3001/api/{R:1}" />
         </rule>
         <rule name="SPA fallback" stopProcessing="true">
           <match url=".*" />
@@ -254,6 +257,16 @@ En cas de souci, consulter les fichiers de log configurés ci-dessus.
   d'emails toutes les 5 min) tournent tant que le service `SimDgirdApi`
   est démarré ; l'envoi d'email ne fonctionnera que si des `parametres_smtp`
   sont configurés pour l'organisation (Administration → Paramétrage).
+- Sécurisation du serveur : lancer en administrateur, dans l'ordre,
+  `outils\serveur\securiser-lot1.ps1`, `securiser-lot2.ps1` puis
+  `securiser-lot3.ps1`. Le lot 3 répond au test de sécurité SENUM
+  (SENUM-CYB-SIM-2026-001) : API et PostgreSQL en écoute locale seulement,
+  pare-feu vérifié, en-tête `X-Powered-By: ARR/3.0` retiré, CSP durcie (`object-src 'none'`, `style-src 'self'` sans `'unsafe-inline'`). Si
+  le pare-feu Windows est éteint, relancer avec `-ActiverPareFeu` ;
+  `-PosteAdmin <adresse>` limite le bureau à distance, SMB et WinRM au poste
+  d'administration (lancer alors le script depuis ce poste ou la console).
+  Contrôle depuis un autre poste : `Test-NetConnection <serveur> -Port 3001`
+  et `-Port 5432` doivent échouer.
 
 ## 9. Mises à jour futures
 
@@ -322,18 +335,69 @@ relancer le service pour revenir en arrière (garder aussi les migrations
 TypeORM en tête : un retour arrière du code après une migration déjà
 appliquée peut nécessiter `npm run migration:revert`).
 
-## 10. Plus tard : nom de domaine + HTTPS
+## 10. Nom de domaine et HTTPS
 
-Une fois un nom de domaine pointé vers l'IP du VPS (enregistrement DNS A) :
+En production depuis le 15/12/2026 : **https://sim-dgird.sec.gouv.sn**,
+certificat générique `*.sec.gouv.sn` (RapidSSL / DigiCert) valable jusqu'au
+**14/04/2027**.
 
-1. IIS Manager → Sites → `sim-dgird` → **Bindings** → ajouter une liaison
-   HTTPS (port 443).
-2. Obtenir un certificat gratuit avec **win-acme**
-   (https://www.win-acme.com/) : exécuter `wacs.exe`, choisir le site IIS
-   `sim-dgird`, il configure automatiquement le certificat et son
-   renouvellement (tâche planifiée).
-3. Mettre à jour `VITE_API_URL` dans `.env` avec `https://<domaine>/api`,
-   puis rebuilder le frontend (`npm run build`) — cette valeur est figée
-   dans le bundle JS à la compilation, elle ne se lit pas dynamiquement.
-4. Optionnel : rediriger tout le trafic HTTP vers HTTPS (règle URL Rewrite
-   supplémentaire dans `web.config`).
+Installation (et renouvellement) avec `outils/serveur/installer-https.ps1` :
+
+1. Sur le poste d'administration, convertir le certificat fourni au format
+   Linux (`.crt` + `.key` + chaîne) en PFX pour IIS, en ne gardant que le
+   certificat intermédiaire dans la chaîne (chiffrement 3DES pour rester
+   lisible par toutes les versions de Windows Server) :
+   ```bash
+   openssl rand -base64 24 | tr -d '/+=\n' > certificat-mdp.txt
+   openssl pkcs12 -export -in sec-gouv-sn-2026.crt -inkey wildcardgouv.key \
+     -certfile rapidssl-intermediaire.crt -name "sec.gouv.sn 2026" \
+     -certpbe PBE-SHA1-3DES -keypbe PBE-SHA1-3DES -macalg sha1 \
+     -passout file:certificat-mdp.txt -out sec-gouv-sn-2026.pfx
+   ```
+2. Copier dans un même dossier du serveur (ex. `C:\certificat-https-2026`) :
+   `sec-gouv-sn-2026.pfx`, `certificat-mdp.txt`, `rapidssl-intermediaire.crt`
+   et `installer-https.ps1` (adapter les noms de fichiers dans le script pour
+   un nouveau certificat).
+3. En administrateur :
+   `powershell -ExecutionPolicy Bypass -File C:\certificat-https-2026\installer-https.ps1`
+   Le script sauvegarde `web.config` et `.env` dans `C:\backups\https-<date>`,
+   importe le certificat (clé non exportable), ajoute la liaison IIS `*:443`,
+   ouvre le pare-feu (443), ajoute la redirection HTTP → HTTPS (sauf
+   `localhost`, utilisé par `deployer.ps1`), passe `COOKIE_SECURE=true` et
+   redémarre l'API. Il teste ensuite la page, l'API, le certificat présenté et
+   la redirection, et remet la configuration d'origine si un test échoue.
+4. **Supprimer le dossier du certificat sur le serveur** (il contient la clé
+   privée). Les fichiers `*.pfx`, `*.key` et `certificat-mdp.txt` sont exclus
+   du dépôt par `.gitignore`.
+
+Points à savoir :
+
+- Les écrans appellent l'API en relatif (`VITE_API_URL=/api`) : aucune
+  recompilation n'est nécessaire pour passer en HTTPS.
+- Avec `COOKIE_SECURE=true`, la connexion ne fonctionne plus en `http://`
+  par adresse IP : les utilisateurs passent par le nom de domaine.
+- Pistes ultérieures : en-tête HSTS et redirection permanente (301) une fois
+  le HTTPS éprouvé ; désactivation de TLS 1.0/1.1 au niveau de Windows.
+
+## 11. Mises à jour de sécurité du serveur
+
+Deux scripts dans `outils/serveur/`, à lancer en administrateur :
+
+1. `diagnostic-securite.ps1` (lecture seule) : version de Windows et de .NET,
+   correctifs installés et disponibles, sites et pools IIS, état des clés
+   machineKey (jamais affichées), noms courts 8.3, HTTP/2. Rapport dans
+   `C:\maj-securite\diagnostic.txt`.
+2. `maj-securite.ps1 -Kb <numéros KB>` : sauvegarde (base, `web.config`,
+   registre) dans `C:\backups\maj-securite-<date>`, régénération des clés
+   machineKey automatiques, désactivation des noms 8.3 (et suppression dans
+   les dossiers web), désactivation de HTTP/2, installation des correctifs
+   demandés. Le SIM reste en service ; redémarrer ensuite
+   (`Restart-Computer`), puis lancer `maj-securite.ps1 -Verifier`.
+
+Intervention du 15/12/2026 : correctifs du 8 décembre (KB5143582, KB5139772,
+KB890830, KB2267602), Windows Server 2019 passé en build 17763.9625,
+environ 4 minutes de coupure au redémarrage.
+
+Après un redémarrage, le Bureau à distance peut signaler que son certificat
+(au nom du serveur, auto-signé) n'est pas reconnu : c'est normal, il n'a rien
+à voir avec le certificat HTTPS du site.

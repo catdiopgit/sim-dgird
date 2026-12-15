@@ -1,31 +1,36 @@
-import { ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
 import { DataSource, Repository } from 'typeorm';
 import type { AuthenticatedUser } from '../auth/strategies/jwt.strategy';
 import { AuthorizationService } from '../administration/permissions/authorization.service';
+import { MarchesAccesService } from '../marches/acces/marches-acces.service';
 import { Document } from './entities/document.entity';
 import { DocumentVersion } from './entities/document-version.entity';
 import { GedVersement } from './entities/ged-versement.entity';
+import { GedAccesService } from './ged-acces.service';
+import { GedVersementsService } from './ged-versements.service';
 
 export interface AjouterDocumentData {
   titre: string;
   description?: string | null;
   categorieId?: string | null;
   confidentialiteValeurId?: string | null;
-  dureeConservationMois?: number | null;
+  // Point de départ de la DUA (tableau de gestion) ; aujourd'hui si absent.
+  dateDocument?: string | null;
 }
 
 export interface ModifierDocumentData {
   titre?: string;
   description?: string | null;
   confidentialiteValeurId?: string | null;
-  dureeConservationMois?: number | null;
+  dateDocument?: string;
 }
 
 export interface ClasserDocumentData {
   titre?: string;
   dossierId?: string | null;
   motsCles?: string[];
+  dateDocument?: string;
 }
 
 // Portage de app.can_view_document (0057, dernier corps, aware confidentialité) et
@@ -40,48 +45,84 @@ export class GedDocumentsService {
     @InjectRepository(GedVersement) private readonly versements: Repository<GedVersement>,
     @InjectDataSource() private readonly dataSource: DataSource,
     private readonly authorizationService: AuthorizationService,
+    private readonly marchesAcces: MarchesAccesService,
+    private readonly acces: GedAccesService,
+    private readonly versementsService: GedVersementsService,
   ) {}
+
+  // v8.6 : un document est archivé quand son versement a atteint l'étape
+  // finale « archivage » (date_archivage posée à ce moment-là).
+  async estArchive(document: Document): Promise<boolean> {
+    if (document.dateArchivage) return true;
+    if (!document.versementId) return false;
+    const v = await this.versements.findOneBy({ id: document.versementId });
+    return v?.etapeCode === 'archivage';
+  }
 
   // --- Visibilité (portage de app.can_view_document, 0057) ---
 
+  // v8.6 — règles de consultation :
+  //  - l'archiviste, l'auteur et les personnes autorisées une à une (droits
+  //    du document) voient toujours ;
+  //  - document ARCHIVÉ : publique/interne (ou sans niveau) → toute
+  //    l'organisation ; confidentielle → l'entité du document (et ses
+  //    responsables) + droits du dossier ; secrète → personne d'autre ;
+  //  - document NON archivé : mêmes personnes que le versement (déposant,
+  //    responsable, « GED / consulter » étendu), ou le projet / la mission /
+  //    le marché porteur ; jamais au-delà pour un document secret.
   async canView(document: Document, user: AuthenticatedUser): Promise<boolean> {
     if (document.organisationId !== user.organisationId) return false;
     if (document.createdBy === user.id) return true;
-
-    const confidentialiteCode = await this.resoudreCodeConfidentialite(document.confidentialiteValeurId);
-    const estSecrete = confidentialiteCode === 'secrete';
-
-    if (!estSecrete && (await this.authorizationService.hasPermission(user.id, 'ged', 'consulter', document.entiteId))) {
-      return true;
-    }
-    // §6 (0066) : un document rattaché à un projet hérite de sa visibilité, en
-    // plus des voies d'accès GED classiques. Gaté par !estSecrete comme la
-    // permission ged/consulter ci-dessus — voir la note sur la régression
-    // 0066/0077 dans MIGRATION.md (Phase 5) : le SQL de production a
-    // silencieusement perdu la coupure `secrete` en ajoutant cette branche,
-    // reproduite ici volontairement corrigée plutôt qu'à l'identique.
-    if (!estSecrete && document.projetId && (await this.peutVoirProjet(document.projetId, user))) {
-      return true;
-    }
-    // §Phase 6 : même branche que projetId juste au-dessus, portage de la partie
-    // mission_id de app.can_view_document (0077) — gatée par !estSecrete pour la
-    // même raison (voir la note sur la régression 0066/0077 quelques lignes plus haut).
-    if (!estSecrete && document.missionId && (await this.peutVoirMission(document.missionId, user))) {
-      return true;
-    }
+    if (await this.acces.estArchiviste(user.id)) return true;
     if (await this.aDroitConsulter('document_droits', 'document_id', document.id, user)) return true;
 
-    // Une fois qu'un document est marqué 'secrete', aucun repli via le dossier
-    // parent — asymétrie volontaire (voir §5 du rapport de recherche Phase 4).
-    if (estSecrete) return false;
+    const confidentialiteCode = await this.resoudreCodeConfidentialite(document.confidentialiteValeurId);
+    if (confidentialiteCode === 'secrete') return false;
+    const estConfidentielle = confidentialiteCode === 'confidentielle';
 
-    if (document.dossierId) {
-      return this.aDroitConsulter('dossier_droits', 'dossier_id', document.dossierId, user);
+    if (await this.estArchive(document)) {
+      if (!estConfidentielle) return true;
+      if (await this.acces.appartientA(document.entiteId, user)) return true;
+      if (await this.acces.estResponsableHierarchique(document.entiteId, user.id)) return true;
+      return document.dossierId ? this.aDroitConsulter('dossier_droits', 'dossier_id', document.dossierId, user) : false;
     }
-    return false;
+
+    if (document.versementId) {
+      const versement = await this.versements.findOneBy({ id: document.versementId });
+      if (versement && !versement.supprimeLe && (await this.versementsService.canView(versement, user))) return true;
+    }
+    if (document.projetId && (await this.peutVoirProjet(document.projetId, user))) return true;
+    if (document.missionId && (await this.peutVoirMission(document.missionId, user))) return true;
+    if (document.marcheId) {
+      const marches: Array<{ organisation_id: string; responsable_id: string | null; entite_id: string }> =
+        await this.dataSource.query('select organisation_id, responsable_id, entite_id from marches where id = $1', [document.marcheId]);
+      const m = marches[0];
+      if (m && (await this.marchesAcces.peutVoir({ organisationId: m.organisation_id, responsableId: m.responsable_id, entiteId: m.entite_id }, user))) {
+        return true;
+      }
+    }
+    if (await this.authorizationService.hasPermissionEtendue(user.id, 'ged', 'consulter', document.entiteId)) return true;
+    return document.dossierId ? this.aDroitConsulter('dossier_droits', 'dossier_id', document.dossierId, user) : false;
   }
 
+  // v8.6 : un document archivé n'est modifiable que par l'archiviste ; un
+  // document de versement en cours d'examen aussi. En brouillon : son auteur,
+  // le déposant ou « GED / modifier » étendu. Documents de projet / marché
+  // (sans versement) : règle d'origine (auteur ou « GED / modifier »).
   async assertModifiable(document: Document, user: AuthenticatedUser): Promise<void> {
+    if (await this.acces.estArchiviste(user.id)) return;
+    if (await this.estArchive(document)) {
+      throw new ForbiddenException("Ce document est archivé : seul l'archiviste peut le modifier");
+    }
+    if (document.versementId) {
+      const versement = await this.versements.findOneBy({ id: document.versementId });
+      if (versement && !versement.brouillon) {
+        throw new ForbiddenException("Ce document est en cours d'examen : seul l'archiviste peut le modifier");
+      }
+      if (versement && (document.createdBy === user.id || versement.redacteurId === user.id)) return;
+      if (await this.authorizationService.hasPermissionEtendue(user.id, 'ged', 'modifier', document.entiteId)) return;
+      throw new ForbiddenException("Vous n'êtes pas autorisé à modifier ce document");
+    }
     const autorise =
       document.createdBy === user.id ||
       (await this.authorizationService.hasPermission(user.id, 'ged', 'modifier', document.entiteId));
@@ -106,7 +147,8 @@ export class GedDocumentsService {
     const projet = rows[0];
     if (!projet) return false;
     if (projet.responsable_id === user.id || projet.coordonnateur_id === user.id) return true;
-    if (await this.authorizationService.hasPermission(user.id, 'projets', 'consulter', projet.entite_id)) return true;
+    if (await this.marchesAcces.estResponsableHierarchique(projet.entite_id, user.id)) return true;
+    if (await this.authorizationService.hasPermissionEtendue(user.id, 'projets', 'consulter', projet.entite_id)) return true;
 
     const membre = await this.dataSource.query(
       'select 1 from projet_membres where projet_id = $1 and utilisateur_id = $2 and date_retrait is null limit 1',
@@ -201,7 +243,7 @@ export class GedDocumentsService {
 
   async findOne(id: string, user: AuthenticatedUser): Promise<Document> {
     const document = await this.documents.findOneBy({ id });
-    if (!document || !(await this.canView(document, user))) {
+    if (!document || document.supprimeLe || !(await this.canView(document, user))) {
       throw new NotFoundException('Document introuvable');
     }
     return document;
@@ -233,10 +275,10 @@ export class GedDocumentsService {
       throw new NotFoundException('Versement introuvable');
     }
     if (!versement.brouillon) throw new ForbiddenException("Ce versement n'est plus modifiable (déjà soumis)");
-    const autorise =
-      versement.redacteurId === user.id ||
-      (await this.authorizationService.hasPermission(user.id, 'ged', 'modifier', versement.entiteId));
-    if (!autorise) throw new ForbiddenException("Vous n'êtes pas autorisé à ajouter un document à ce versement");
+    if (versement.supprimeLe) throw new NotFoundException('Versement introuvable');
+    if (!(await this.versementsService.peutModifier(versement, user))) {
+      throw new ForbiddenException("Vous n'êtes pas autorisé à ajouter un document à ce versement");
+    }
 
     return this.documents.save(
       this.documents.create({
@@ -247,7 +289,7 @@ export class GedDocumentsService {
         description: data.description ?? null,
         categorieId: data.categorieId ?? null,
         confidentialiteValeurId: data.confidentialiteValeurId ?? null,
-        dureeConservationMois: data.dureeConservationMois ?? null,
+        ...(data.dateDocument ? { dateDocument: data.dateDocument } : {}),
         createdBy: user.id,
       }),
     );
@@ -256,34 +298,114 @@ export class GedDocumentsService {
   async modifierDocument(id: string, data: ModifierDocumentData, user: AuthenticatedUser): Promise<Document> {
     const document = await this.findOne(id, user);
     await this.assertModifiable(document, user);
-    await this.documents.update(id, data as Parameters<typeof this.documents.update>[1]);
+    const patch: Partial<
+      Pick<Document, 'titre' | 'description' | 'confidentialiteValeurId' | 'dateDocument' | 'alertePreavisLe' | 'alerteEchueLe'>
+    > = {
+      ...(data.titre !== undefined ? { titre: data.titre } : {}),
+      ...(data.description !== undefined ? { description: data.description } : {}),
+      ...(data.confidentialiteValeurId !== undefined ? { confidentialiteValeurId: data.confidentialiteValeurId } : {}),
+    };
+    // Changer la date du document déplace l'échéance de DUA : les alertes déjà
+    // envoyées pour l'ancienne échéance ne valent plus.
+    if (data.dateDocument && data.dateDocument !== document.dateDocument) {
+      Object.assign(patch, { dateDocument: data.dateDocument, alertePreavisLe: null, alerteEchueLe: null });
+    }
+    if (Object.keys(patch).length > 0) await this.documents.update(id, patch);
     return this.findOne(id, user);
   }
 
+  // v8.6 : classement réservé à l'archiviste, à l'étape « classement » du
+  // versement (ou pour reclasser un document déjà archivé), dans un dossier
+  // actif du plan de classement.
   async classerDocument(id: string, data: ClasserDocumentData, user: AuthenticatedUser): Promise<Document> {
     const document = await this.findOne(id, user);
-    // Pas de dérogation créateur ici, contrairement aux autres écritures — fidèle
-    // à fn_classer_document qui exige la permission 'modifier' dans tous les cas.
-    if (!(await this.authorizationService.hasPermission(user.id, 'ged', 'modifier', document.entiteId))) {
-      throw new ForbiddenException("Vous n'êtes pas autorisé à classer ce document");
+    if (!(await this.acces.estArchiviste(user.id))) {
+      throw new ForbiddenException("Seul l'archiviste peut classer un document");
+    }
+    if (document.versementId && !(await this.estArchive(document))) {
+      const versement = await this.versements.findOneBy({ id: document.versementId });
+      if (versement?.etapeCode !== 'soumis') {
+        throw new BadRequestException("Un document se classe quand son versement est soumis ou archivé");
+      }
     }
 
-    // COALESCE-style repli fidèle à la source : un dossierId explicite (non
-    // null) gagne, sinon le dossier cible du versement, sinon inchangé — un
-    // appelant ne peut pas "désclasser" un document via null (limite héritée
-    // du SQL d'origine, pas une régression de ce port).
     let dossierId = data.dossierId ?? null;
     if (!dossierId && document.versementId) {
       const versement = await this.versements.findOneBy({ id: document.versementId });
       dossierId = versement?.dossierCibleId ?? null;
     }
     if (!dossierId) dossierId = document.dossierId;
+    if (dossierId && dossierId !== document.dossierId) {
+      const rows: Array<{ actif: boolean; organisation_id: string; supprime_le: Date | null }> = await this.dataSource.query(
+        'select actif, organisation_id, supprime_le from ged_dossiers where id = $1',
+        [dossierId],
+      );
+      if (!rows[0] || rows[0].organisation_id !== user.organisationId || rows[0].supprime_le) {
+        throw new NotFoundException('Dossier introuvable');
+      }
+      if (!rows[0].actif) throw new BadRequestException('Ce dossier du plan de classement est désactivé');
+    }
+
+    // Les échéances suivent la règle de la rubrique (trigger trg_documents_echeances).
+    const dateDocument = data.dateDocument ?? document.dateDocument;
+    const dateChangee = dateDocument !== document.dateDocument;
 
     await this.documents.update(id, {
       titre: data.titre ?? document.titre,
       dossierId,
       motsCles: data.motsCles ?? document.motsCles,
+      dateDocument,
+      ...(dateChangee ? { alertePreavisLe: null, alerteEchueLe: null } : {}),
     });
     return this.findOne(id, user);
+  }
+
+  // v8.6 — contrôle des doublons : autres documents (non supprimés) dont la
+  // version courante a la même empreinte SHA-256. Le titre n'est donné que
+  // si l'utilisateur peut voir le document.
+  async doublons(
+    hash: string,
+    user: AuthenticatedUser,
+    exclureDocumentId: string | null = null,
+  ): Promise<Array<{ documentId: string; titre: string | null; versementId: string | null; versementObjet: string | null; archive: boolean }>> {
+    const rows: Array<{ id: string }> = await this.dataSource.query(
+      `select distinct d.id
+       from document_versions v
+       join documents d on d.id = v.document_id and d.version_courante_id = v.id
+       left join ged_versements gv on gv.id = d.versement_id
+       where v.hash_sha256 = $1 and d.organisation_id = $2 and d.supprime_le is null
+         and (gv.id is null or gv.supprime_le is null)
+         and ($3::uuid is null or d.id <> $3::uuid)`,
+      [hash, user.organisationId, exclureDocumentId],
+    );
+    const resultats = [];
+    for (const { id } of rows) {
+      const d = await this.documents.findOneBy({ id });
+      if (!d) continue;
+      const visible = await this.canView(d, user);
+      const v = d.versementId ? await this.versements.findOneBy({ id: d.versementId }) : null;
+      resultats.push({
+        documentId: d.id,
+        titre: visible ? d.titre : null,
+        versementId: visible ? d.versementId : null,
+        versementObjet: visible ? (v?.objet ?? null) : null,
+        archive: await this.estArchive(d),
+      });
+    }
+    return resultats;
+  }
+
+  // Doublons de chaque document d'un versement (vue de l'archiviste au contrôle).
+  async doublonsVersement(versementId: string, user: AuthenticatedUser) {
+    const documents = await this.findByVersement(versementId, user);
+    const resultat: Record<string, Awaited<ReturnType<GedDocumentsService['doublons']>>> = {};
+    for (const d of documents) {
+      if (!d.versionCouranteId) continue;
+      const version = await this.versions.findOneBy({ id: d.versionCouranteId });
+      if (!version?.hashSha256) continue;
+      const autres = await this.doublons(version.hashSha256, user, d.id);
+      if (autres.length > 0) resultat[d.id] = autres;
+    }
+    return resultat;
   }
 }

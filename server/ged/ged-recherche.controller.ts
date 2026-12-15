@@ -1,4 +1,4 @@
-import { Controller, Get, Query } from '@nestjs/common';
+import { Controller, Get, ParseUUIDPipe, Query } from '@nestjs/common';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 import type { AuthenticatedUser } from '../auth/strategies/jwt.strategy';
 import { GedRechercheService } from './ged-recherche.service';
@@ -8,8 +8,8 @@ export class GedRechercheController {
   constructor(private readonly rechercheService: GedRechercheService) {}
 
   @Get('comptage-par-dossier')
-  comptageParDossier(@CurrentUser() user: AuthenticatedUser) {
-    return this.rechercheService.compterParDossier(user);
+  comptageParDossier(@CurrentUser() user: AuthenticatedUser, @Query('versementId', new ParseUUIDPipe({ optional: true })) versementId?: string) {
+    return this.rechercheService.compterParDossier(user, versementId || null);
   }
 
   @Get()
@@ -17,6 +17,7 @@ export class GedRechercheController {
     @CurrentUser() user: AuthenticatedUser,
     @Query('texte') texte?: string,
     @Query('dossierId') dossierId?: string,
+    @Query('versementId', new ParseUUIDPipe({ optional: true })) versementId?: string,
     @Query('confidentialiteValeurId') confidentialiteValeurId?: string,
     @Query('seulementNonClasses') seulementNonClasses?: string,
     @Query('limite') limite?: string,
@@ -26,6 +27,7 @@ export class GedRechercheController {
       {
         texte,
         dossierId,
+        versementId: versementId || null,
         confidentialiteValeurId,
         seulementNonClasses: seulementNonClasses === 'true',
         limite: limite ? Number(limite) : undefined,

@@ -45,6 +45,8 @@ type Vue = 'tous' | Bannette;
 const BANNETTES: { cle: Vue; libelle: string }[] = [
   { cle: 'tous', libelle: 'Tous les courriers' },
   { cle: 'a_traiter', libelle: 'À traiter' },
+  { cle: 'a_suivre', libelle: 'À suivre' },
+  { cle: 'pour_information', libelle: 'Pour information' },
   { cle: 'en_retard', libelle: 'En retard' },
   { cle: 'sortants', libelle: 'Courriers de départ' },
   { cle: 'en_copie', libelle: 'En copie' },
@@ -53,6 +55,9 @@ const BANNETTES: { cle: Vue; libelle: string }[] = [
 ];
 const BANNETTES_VALIDES = BANNETTES.map((b) => b.cle).filter((c) => c !== 'tous') as Bannette[];
 const TAILLE_PAGE = 20;
+
+// Recherche insensible à la casse et aux accents (« kedougou » trouve « Kédougou »).
+const sansAccent = (texte: string) => texte.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
 
 export function CourrierListePage() {
   const navigate = useNavigate();
@@ -75,6 +80,7 @@ export function CourrierListePage() {
   const [page, setPage] = useState(1);
   const [wizardArriveOuvert, setWizardArriveOuvert] = useState(false);
   const [wizardDepartOuvert, setWizardDepartOuvert] = useState(false);
+  const [wizardInterneOuvert, setWizardInterneOuvert] = useState(false);
 
   useEffect(() => {
     const t = setTimeout(() => setRecherche(saisie.trim()), 250);
@@ -103,6 +109,7 @@ export function CourrierListePage() {
   });
   const { data: courriersBannette, isLoading: chargementBannette } = useBannetteCourriers(vue === 'tous' ? undefined : vue);
   const { data: aTraiter } = useBannetteCourriers('a_traiter');
+  const { data: aSuivre } = useBannetteCourriers('a_suivre');
   const { data: enRetard } = useBannetteCourriers('en_retard');
   const { data: entites } = useEntites(organisationId);
   const { data: referentiel } = useCourrierReferentiel(organisationId);
@@ -122,11 +129,15 @@ export function CourrierListePage() {
   // avant. Bannettes (fn_bannettes_courrier) : filtrés ici. Priorité, entité et
   // type sont des filtres d'affichage sur les lignes déjà chargées.
   const baseFiltree = useMemo(() => {
-    const q = recherche.toLowerCase();
+    const q = sansAccent(recherche);
     return (source ?? []).filter(
       (c) =>
         (sensFiltre === 'tous' || c.sens === sensFiltre) &&
-        (!q || vue === 'tous' || c.objet.toLowerCase().includes(q) || c.numero.toLowerCase().includes(q)),
+        (!q ||
+          vue === 'tous' ||
+          [c.objet, c.numero, c.expediteur_nom, c.reference_expediteur, c.destinataire_texte].some((champ) =>
+            sansAccent(champ ?? '').includes(q),
+          )),
     );
   }, [source, sensFiltre, recherche, vue]);
 
@@ -180,7 +191,7 @@ export function CourrierListePage() {
     );
   };
 
-  const compteurs: Partial<Record<Vue, number | undefined>> = { a_traiter: aTraiter?.length, en_retard: enRetard?.length };
+  const compteurs: Partial<Record<Vue, number | undefined>> = { a_traiter: aTraiter?.length, a_suivre: aSuivre?.length, en_retard: enRetard?.length };
 
   if (!organisationId) {
     return (
@@ -228,11 +239,11 @@ export function CourrierListePage() {
                     <span className="block text-[12px] text-muted-foreground">Assistant de rédaction et d'envoi</span>
                   </span>
                 </DropdownMenuItem>
-                <DropdownMenuItem className="h-auto items-start py-2.5" onSelect={() => navigate('/courriers/nouveau?sens=interne')}>
+                <DropdownMenuItem className="h-auto items-start py-2.5" onSelect={() => setWizardInterneOuvert(true)}>
                   <ArrowLeftRight className="mt-0.5 text-gold" />
                   <span>
-                    <span className="block font-medium">Courrier interne</span>
-                    <span className="block text-[12px] text-muted-foreground">Formulaire simple</span>
+                    <span className="block font-medium">Note interne / note de service</span>
+                    <span className="block text-[12px] text-muted-foreground">Note de diffusion à plusieurs destinataires</span>
                   </span>
                 </DropdownMenuItem>
               </DropdownMenuContent>
@@ -260,7 +271,7 @@ export function CourrierListePage() {
                 setSaisie(e.target.value);
                 setPage(1);
               }}
-              placeholder={vue === 'tous' ? 'Rechercher par objet…' : 'Rechercher par objet ou numéro…'}
+              placeholder="Numéro, objet, expéditeur, référence…"
               aria-label="Rechercher un courrier"
               className={cn(champBase, 'h-9 pl-9 pr-3 text-[13px]')}
             />
@@ -410,10 +421,15 @@ export function CourrierListePage() {
                           <Link
                             to={`/courriers/${c.id}`}
                             onClick={(e) => e.stopPropagation()}
-                            className="font-mono text-[12px] hover:underline"
+                            className={cn('font-mono text-[12px] hover:underline', c.annule_le && 'text-muted-foreground line-through')}
                           >
                             {c.numero}
                           </Link>
+                          {c.annule_le && (
+                            <Badge variant="critical" shape="pill">
+                              Annulé
+                            </Badge>
+                          )}
                         </div>
                       </td>
                       <td className="max-w-[420px] py-3 pr-4">
@@ -500,6 +516,17 @@ export function CourrierListePage() {
         onClose={() => setWizardArriveOuvert(false)}
         onTermine={(courrier) => {
           setWizardArriveOuvert(false);
+          navigate(`/courriers/${courrier.id}`);
+        }}
+      />
+
+      <CourrierDepartWizard
+        sens="interne"
+        open={wizardInterneOuvert}
+        organisationId={organisationId}
+        onClose={() => setWizardInterneOuvert(false)}
+        onTermine={(courrier) => {
+          setWizardInterneOuvert(false);
           navigate(`/courriers/${courrier.id}`);
         }}
       />

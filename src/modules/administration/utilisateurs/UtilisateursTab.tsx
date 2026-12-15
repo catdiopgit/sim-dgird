@@ -1,4 +1,8 @@
-import { KeyRound, Pencil, Plus, Search, Users, X } from 'lucide-react';
+import { KeyRound, Lock, LockKeyholeOpen, Mail, Pencil, Plus, Search, Users, X } from 'lucide-react';
+import { Confirmation } from '../../../components/form/confirm-dialog';
+import { message } from '../../../lib/notifications';
+import { envoyerLienActivation, reinitialiserMotDePasse } from '../../../services/administration/utilisateurs';
+import type { AgentFiche } from './FicheAcces';
 import { useMemo, useState } from 'react';
 import { Badge } from '../../../components/ui/badge';
 import { Button } from '../../../components/ui/button';
@@ -12,7 +16,7 @@ import { useProfile } from '../../../hooks/useProfile';
 import { champBase } from '../../../lib/styles';
 import { cn } from '../../../lib/utils';
 import type { Utilisateur } from '../../../services/administration/utilisateurs';
-import { UtilisateurFormModal } from './UtilisateurFormModal';
+import { ResultatCreation, UtilisateurFormModal } from './UtilisateurFormModal';
 import { UtilisateurRolesDrawer } from './UtilisateurRolesDrawer';
 
 const STATUTS: { valeur: string; libelle: string; variante: 'success' | 'muted' | 'critical' }[] = [
@@ -34,6 +38,9 @@ export function UtilisateursTab() {
   const [entitesFiltre, setEntitesFiltre] = useState<string[]>([]);
   const [utilisateurEnEdition, setUtilisateurEnEdition] = useState<Utilisateur | 'nouveau' | null>(null);
   const [utilisateurRoles, setUtilisateurRoles] = useState<Utilisateur | null>(null);
+  const [reinitialisation, setReinitialisation] = useState<{ email: string; motDePasseTemporaire: string; agent: AgentFiche } | null>(null);
+  const [envoiEnCours, setEnvoiEnCours] = useState(false);
+  const [reinitEnCours, setReinitEnCours] = useState(false);
 
   const peutCreer = can('utilisateurs', 'creer');
   const peutModifier = can('utilisateurs', 'modifier');
@@ -180,6 +187,95 @@ export function UtilisateursTab() {
                             <Pencil />
                           </Button>
                         )}
+                        {peutModifier && u.statut === 'actif' && (
+                          <Confirmation
+                            titre={`Envoyer un lien d'activation à ${u.prenom} ${u.nom} ?`}
+                            libelleConfirmer="Envoyer"
+                            enCours={envoiEnCours}
+                            onConfirmer={async (fermer) => {
+                              setEnvoiEnCours(true);
+                              try {
+                                const r = await envoyerLienActivation(u.id);
+                                message.success(r.message);
+                                fermer();
+                              } catch (e) {
+                                message.error((e as Error).message);
+                              } finally {
+                                setEnvoiEnCours(false);
+                              }
+                            }}
+                            declencheur={(ouvrir) => (
+                              <Button
+                                variant="ghost"
+                                size="icon"
+                                className="size-8"
+                                onClick={ouvrir}
+                                aria-label={`Envoyer un lien d'activation à ${u.prenom} ${u.nom}`}
+                                title="Envoyer le lien d'activation par e-mail"
+                              >
+                                <Mail />
+                              </Button>
+                            )}
+                          >
+                            <p>
+                              Un e-mail sera envoyé à <b>{u.email}</b> avec un lien valable 48 heures et utilisable une seule
+                              fois, pour que l'agent choisisse lui-même son mot de passe. Aucun mot de passe n'est envoyé.
+                            </p>
+                          </Confirmation>
+                        )}
+                        {peutModifier && (
+                          <Confirmation
+                            titre={`Réinitialiser le mot de passe de ${u.prenom} ${u.nom} ?`}
+                            libelleConfirmer="Réinitialiser"
+                            enCours={reinitEnCours}
+                            onConfirmer={async (fermer) => {
+                              setReinitEnCours(true);
+                              try {
+                                const r = await reinitialiserMotDePasse(u.id);
+                                const ent = u.entite_id ? entiteParId.get(u.entite_id) : undefined;
+                                setReinitialisation({
+                                  ...r,
+                                  agent: {
+                                    prenom: u.prenom,
+                                    nom: u.nom,
+                                    entite: ent ? [ent.sigle, ent.libelle].filter(Boolean).join(' — ') : null,
+                                    fonction: u.fonction_id ? (fonctionParId.get(u.fonction_id) ?? null) : null,
+                                  },
+                                });
+                                fermer();
+                              } catch (e) {
+                                message.error((e as Error).message);
+                              } finally {
+                                setReinitEnCours(false);
+                              }
+                            }}
+                            declencheur={(ouvrir) => (
+                              <Button
+                                variant="ghost"
+                                size="icon"
+                                className="size-8"
+                                onClick={ouvrir}
+                                aria-label={`Réinitialiser le mot de passe de ${u.prenom} ${u.nom}`}
+                                title={
+                                  u.verrouille_jusqua && new Date(u.verrouille_jusqua) > new Date()
+                                    ? 'Compte verrouillé — réinitialiser le mot de passe'
+                                    : 'Réinitialiser le mot de passe'
+                                }
+                              >
+                                {u.verrouille_jusqua && new Date(u.verrouille_jusqua) > new Date() ? (
+                                  <Lock className="text-crit-text" />
+                                ) : (
+                                  <LockKeyholeOpen />
+                                )}
+                              </Button>
+                            )}
+                          >
+                            <p>
+                              Un nouveau mot de passe temporaire sera généré et le compte déverrouillé. L'utilisateur devra le
+                              changer à sa prochaine connexion.
+                            </p>
+                          </Confirmation>
+                        )}
                       </div>
                     </td>
                   </tr>
@@ -201,6 +297,16 @@ export function UtilisateursTab() {
         fonctions={fonctions ?? []}
         onClose={() => setUtilisateurEnEdition(null)}
       />
+
+      {reinitialisation && (
+        <ResultatCreation
+          resultat={reinitialisation}
+          titre="Mot de passe réinitialisé"
+          confirmation="Nouveau mot de passe temporaire généré"
+          agent={reinitialisation.agent}
+          onClose={() => setReinitialisation(null)}
+        />
+      )}
 
       <UtilisateurRolesDrawer
         open={utilisateurRoles !== null}

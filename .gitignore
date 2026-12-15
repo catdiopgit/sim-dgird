@@ -41,3 +41,9 @@ supabase/.temp/
 *.sw?
 BaseDeDonnes..txt
 tests/comptes.json
+
+# Certificats et cles privees : jamais dans le depot
+*.pfx
+*.p12
+*.key
+certificat-mdp.txt

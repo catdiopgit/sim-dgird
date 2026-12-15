@@ -308,20 +308,46 @@ relancer le service pour revenir en arrière (garder aussi les migrations
 TypeORM en tête : un retour arrière du code après une migration déjà
 appliquée peut nécessiter `npm run migration:revert`).
 
-## 10. Plus tard : nom de domaine + HTTPS
+## 10. Nom de domaine et HTTPS
 
-Une fois un nom de domaine pointé vers l'IP du VPS (enregistrement DNS A) :
+En production depuis le 15/12/2026 : **https://sim-dgird.sec.gouv.sn**,
+certificat générique `*.sec.gouv.sn` (RapidSSL / DigiCert) valable jusqu'au
+**14/04/2027**.
 
-1. IIS Manager → Sites → `sim-dgird` → **Bindings** → ajouter une liaison
-   HTTPS (port 443).
-2. Obtenir un certificat gratuit avec **win-acme**
-   (https://www.win-acme.com/) : exécuter `wacs.exe`, choisir le site IIS
-   `sim-dgird`, il configure automatiquement le certificat et son
-   renouvellement (tâche planifiée).
-3. Mettre à jour `VITE_API_URL` dans `.env` avec `https://<domaine>/api`,
-   puis rebuilder le frontend (`npm run build`) — cette valeur est figée
-   dans le bundle JS à la compilation, elle ne se lit pas dynamiquement.
-4. Optionnel : rediriger tout le trafic HTTP vers HTTPS (règle URL Rewrite
-   supplémentaire dans `web.config`).
-5. Mettre `COOKIE_SECURE=true` dans `.env` puis redémarrer `SimDgirdApi` :
-   le cookie de session ne sera plus jamais envoyé en HTTP.
+Installation (et renouvellement) avec `outils/serveur/installer-https.ps1` :
+
+1. Sur le poste d'administration, convertir le certificat fourni au format
+   Linux (`.crt` + `.key` + chaîne) en PFX pour IIS, en ne gardant que le
+   certificat intermédiaire dans la chaîne (chiffrement 3DES pour rester
+   lisible par toutes les versions de Windows Server) :
+   ```bash
+   openssl rand -base64 24 | tr -d '/+=\n' > certificat-mdp.txt
+   openssl pkcs12 -export -in sec-gouv-sn-2026.crt -inkey wildcardgouv.key \
+     -certfile rapidssl-intermediaire.crt -name "sec.gouv.sn 2026" \
+     -certpbe PBE-SHA1-3DES -keypbe PBE-SHA1-3DES -macalg sha1 \
+     -passout file:certificat-mdp.txt -out sec-gouv-sn-2026.pfx
+   ```
+2. Copier dans un même dossier du serveur (ex. `C:\certificat-https-2026`) :
+   `sec-gouv-sn-2026.pfx`, `certificat-mdp.txt`, `rapidssl-intermediaire.crt`
+   et `installer-https.ps1` (adapter les noms de fichiers dans le script pour
+   un nouveau certificat).
+3. En administrateur :
+   `powershell -ExecutionPolicy Bypass -File C:\certificat-https-2026\installer-https.ps1`
+   Le script sauvegarde `web.config` et `.env` dans `C:\backups\https-<date>`,
+   importe le certificat (clé non exportable), ajoute la liaison IIS `*:443`,
+   ouvre le pare-feu (443), ajoute la redirection HTTP → HTTPS (sauf
+   `localhost`, utilisé par `deployer.ps1`), passe `COOKIE_SECURE=true` et
+   redémarre l'API. Il teste ensuite la page, l'API, le certificat présenté et
+   la redirection, et remet la configuration d'origine si un test échoue.
+4. **Supprimer le dossier du certificat sur le serveur** (il contient la clé
+   privée). Les fichiers `*.pfx`, `*.key` et `certificat-mdp.txt` sont exclus
+   du dépôt par `.gitignore`.
+
+Points à savoir :
+
+- Les écrans appellent l'API en relatif (`VITE_API_URL=/api`) : aucune
+  recompilation n'est nécessaire pour passer en HTTPS.
+- Avec `COOKIE_SECURE=true`, la connexion ne fonctionne plus en `http://`
+  par adresse IP : les utilisateurs passent par le nom de domaine.
+- Pistes ultérieures : en-tête HSTS et redirection permanente (301) une fois
+  le HTTPS éprouvé ; désactivation de TLS 1.0/1.1 au niveau de Windows.

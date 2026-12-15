@@ -351,3 +351,26 @@ Points à savoir :
   par adresse IP : les utilisateurs passent par le nom de domaine.
 - Pistes ultérieures : en-tête HSTS et redirection permanente (301) une fois
   le HTTPS éprouvé ; désactivation de TLS 1.0/1.1 au niveau de Windows.
+
+## 11. Mises à jour de sécurité du serveur
+
+Deux scripts dans `outils/serveur/`, à lancer en administrateur :
+
+1. `diagnostic-securite.ps1` (lecture seule) : version de Windows et de .NET,
+   correctifs installés et disponibles, sites et pools IIS, état des clés
+   machineKey (jamais affichées), noms courts 8.3, HTTP/2. Rapport dans
+   `C:\maj-securite\diagnostic.txt`.
+2. `maj-securite.ps1 -Kb <numéros KB>` : sauvegarde (base, `web.config`,
+   registre) dans `C:\backups\maj-securite-<date>`, régénération des clés
+   machineKey automatiques, désactivation des noms 8.3 (et suppression dans
+   les dossiers web), désactivation de HTTP/2, installation des correctifs
+   demandés. Le SIM reste en service ; redémarrer ensuite
+   (`Restart-Computer`), puis lancer `maj-securite.ps1 -Verifier`.
+
+Intervention du 15/12/2026 : correctifs du 8 décembre (KB5143582, KB5139772,
+KB890830, KB2267602), Windows Server 2019 passé en build 17763.9625,
+environ 4 minutes de coupure au redémarrage.
+
+Après un redémarrage, le Bureau à distance peut signaler que son certificat
+(au nom du serveur, auto-signé) n'est pas reconnu : c'est normal, il n'a rien
+à voir avec le certificat HTTPS du site.
